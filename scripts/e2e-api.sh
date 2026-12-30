@@ -7,7 +7,10 @@
 #   registration of two profiles (cookies) → recovery link → texts/photos/audio
 #   (ffmpeg) → strict redaction → PUT/DELETE/limits (including the optional caption
 #   for photo and audio: photo without caption accepted, PUT adding then clearing
-#   the caption accepted; only the text of a text entry is required) → encrypted backup →
+#   the caption accepted; only the text of a text entry is required; HEIC/HEIF
+#   converted to JPEG via libheif + ffmpeg, incl. a tiled 2x2 iPhone-style grid
+#   1024x768 on POST/PUT and a corrupted HEIC refused 422 photo_conversion_failed) →
+#   encrypted backup →
 #   double ready → seal → ZIP download (SHA-256) → ZIP and data.js
 #   structure → restart (same link, same session, sealed log lines) →
 #   serve-archive without /data (URL, headers, Range, data.js, 404s) → cleanup.
@@ -21,8 +24,9 @@
 # Running:
 #   - from WSL Ubuntu:      bash scripts/e2e-api.sh
 #   - from Git Bash:        ./scripts/e2e-api.sh   (automatically relaunches in WSL Ubuntu)
-#   - WSL prerequisites: curl, python3, docker (dockerd running); ffmpeg only in BINARY mode
-#     (otherwise ffmpeg is taken from the Docker image).
+#   - WSL prerequisites: curl, python3, docker (dockerd running); ffmpeg and heif-dec
+#     (libheif-tools) only in BINARY mode (otherwise both come from the Docker image;
+#     heif-dec is needed by the backend to decode HEIC/HEIF uploads).
 #   - in image mode, the image must exist:   docker build -t temporal-capsule:test .
 #
 # No container, process or temporary folder is left behind (unless E2E_KEEP=1).
@@ -211,6 +215,7 @@ assert_robots_in() { # assert_robots_in <headers file> <label>
 }
 assert_robots() { assert_robots_in "$HDRS" "$1"; }
 list_refs() { python3 "$SCRIPT_DIR/e2e/refs.py" "$1"; }
+jpeg_dims() { python3 "$SCRIPT_DIR/e2e/jpegdims.py" "$1"; }
 token_len_ok() { [ "${#1}" -ge 32 ]; }
 
 # -----------------------------------------------------------------------------
@@ -338,11 +343,13 @@ ff -f lavfi -i "sine=frequency=660:duration=2" -ar 16000 -ac 1 /media/audio-bob.
 printf 'not a media file\n' > "$WORK/media/note.txt"
 SAVE_ME="$(ff -f lavfi -i "testsrc=size=260x180:rate=1" -frames:v 1 /media/photo-bob.png && echo ok || true)"
 [ "$SAVE_ME" = ok ] || fail "generating photo-bob.png"
-# Synthetic HEIC/HEIF fixtures (240x180, no user content) copied into the working folder,
-# plus a corrupted HEIC: valid ftyp "heic" header followed by garbage, so the MIME/magic
-# checks pass but the ffmpeg conversion must fail (422 photo_conversion_failed).
+# Synthetic HEIC/HEIF fixtures (240x180, no user content) and the tiled HEIC regression fixture
+# (photo-grid.heic: 1024x768, 2x2 grid of 512x512 tiles like iPhone HEICs) copied into the
+# working folder, plus a corrupted HEIC: valid ftyp "heic" header followed by garbage, so the
+# MIME/magic checks pass but the HEIC decoding must fail (422 photo_conversion_failed).
 cp "$SCRIPT_DIR/e2e/fixtures/photo.heic" "$WORK/media/photo.heic" || fail "copying the HEIC fixture (scripts/e2e/fixtures/photo.heic)"
 cp "$SCRIPT_DIR/e2e/fixtures/photo.heif" "$WORK/media/photo.heif" || fail "copying the HEIF fixture (scripts/e2e/fixtures/photo.heif)"
+cp "$SCRIPT_DIR/e2e/fixtures/photo-grid.heic" "$WORK/media/photo-grid.heic" || fail "copying the tiled HEIC fixture (scripts/e2e/fixtures/photo-grid.heic)"
 python3 - "$WORK/media/corrupt.heic" <<'PY' || fail "generating corrupt.heic"
 import struct, sys
 brands = b"heic" + b"\x00\x00\x00\x00" + b"mif1heic"
@@ -351,10 +358,10 @@ garbage = bytes((i * 37 + 11) & 0xFF for i in range(96))
 with open(sys.argv[1], "wb") as fh:
     fh.write(ftyp + garbage)
 PY
-for f in photo-alice.jpg photo-alice-2.png photo-bob.png audio-alice.wav audio-bob.wav photo.heic photo.heif corrupt.heic; do
+for f in photo-alice.jpg photo-alice-2.png photo-bob.png audio-alice.wav audio-bob.wav photo.heic photo.heif photo-grid.heic corrupt.heic; do
   [ -s "$WORK/media/$f" ] || fail "missing test media: $f"
 done
-ok "media generated: 3 images (JPEG/PNG), 2 WAV audio files, 1 invalid text file, HEIC/HEIF fixtures, 1 corrupted HEIC"
+ok "media generated: 3 images (JPEG/PNG), 2 WAV audio files, 1 invalid text file, HEIC/HEIF fixtures (+ tiled grid HEIC), 1 corrupted HEIC"
 
 # =============================================================================
 section "1. Collection startup, /healthz, \"Capsule ready\" log line"
@@ -805,6 +812,33 @@ request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/timeline"
 expect_status 200 "timeline after deleting the HEIF photo"
 if grep -qF "$TMP_HEIF" "$BODY"; then fail "HEIF photo: test entry still present after deletion"; fi
 ok "POST HEIF photo → 201 (mediaMime=image/jpeg), GET media served as JPEG (Content-Type image/jpeg, FF D8 FF), test entry deleted (204)"
+
+# Tiled iPhone-style HEIC regression: photo-grid.heic is a 1024x768 image stored as a 2x2 grid of
+# 512x512 tiles. Decoding it with ffmpeg alone only yields the first tile (512x512, often white or
+# corrupted); the backend must decode with libheif (heif-dec) then let ffmpeg resize/re-encode to
+# JPEG, so the served image must be the full 1024x768 JPEG, not 512x512.
+request "$WORK/jarA" POST "$BASE/api/capsule/$TOKEN/entries" -F "kind=photo" -F "media=@$WORK/media/photo-grid.heic;type=image/heic" --form-string "text=Tiled HEIC photo" --form-string "createdAt=2026-12-04T12:08:00Z"
+expect_status 201 "POST tiled (grid) HEIC photo"
+save tmp_heic_grid.json
+TMP_HEIC_GRID="$(jget "$WORK/tmp_heic_grid.json" 'd["id"]')"
+assert_eq "$(jget "$WORK/tmp_heic_grid.json" 'd.get("kind")')" "photo" "tiled HEIC: kind"
+assert_eq "$(jget "$WORK/tmp_heic_grid.json" 'd.get("mediaMime")')" "image/jpeg" "tiled HEIC: response mediaMime image/jpeg"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/media/$TMP_HEIC_GRID"
+expect_status 200 "GET tiled HEIC media (converted)"
+grep -i '^Content-Type:' "$HDRS" | grep -qi '^Content-Type: image/jpeg' || fail "tiled HEIC: GET media Content-Type image/jpeg expected (got: $(grep -i '^Content-Type:' "$HDRS" | tr -d '\r'))"
+assert_robots "GET converted tiled HEIC media"
+curl -sS -o "$WORK/dl-heic-grid.jpg" -b "$WORK/jarA" "$BASE/api/capsule/$TOKEN/media/$TMP_HEIC_GRID" || fail "downloading converted tiled HEIC photo"
+[ "$(head -c 3 "$WORK/dl-heic-grid.jpg" | od -An -tx1 | tr -d ' \n')" = "ffd8ff" ] || fail "tiled HEIC: served media does not start with JPEG magic FF D8 FF"
+GRID_DIMS="$(jpeg_dims "$WORK/dl-heic-grid.jpg")" || fail "tiled HEIC: unable to read JPEG dimensions from the served media"
+assert_eq "$GRID_DIMS" "1024 768" "tiled HEIC: JPEG dimensions (full grid 1024x768 expected, not the first tile 512x512)"
+request "$WORK/jarA" DELETE "$BASE/api/capsule/$TOKEN/entries/$TMP_HEIC_GRID"
+expect_status 204 "DELETE tiled HEIC photo (test entry)"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/media/$TMP_HEIC_GRID"
+expect_status 404 "tiled HEIC: media deleted with the entry"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/timeline"
+expect_status 200 "timeline after deleting the tiled HEIC photo"
+if grep -qF "$TMP_HEIC_GRID" "$BODY"; then fail "tiled HEIC: test entry still present after deletion"; fi
+ok "POST tiled HEIC photo (2x2 grid, 1024x768) → 201 (mediaMime=image/jpeg), GET media JPEG (Content-Type image/jpeg, FF D8 FF) with full dimensions 1024x768 (not 512x512), test entry deleted (204)"
 
 # PUT replacement: a JPEG photo replaced by a HEIC photo is converted again; a corrupted HEIC
 # replacement is refused with 422 photo_conversion_failed and leaves the existing entry/media intact.

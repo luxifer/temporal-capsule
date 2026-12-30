@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"image/jpeg"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -215,4 +217,50 @@ func TestIsJPEGIsMP3(t *testing.T) {
 		t.Errorf("IsMP3 incorrect")
 	}
 	_ = bytes.MinRead
+}
+
+func TestHEICToJPEGWithLibheif(t *testing.T) {
+	tools := Detect()
+	if tools.FFmpeg == "" || tools.HeifDec == "" {
+		t.Skip("ffmpeg or libheif heif-dec missing: HEIC conversion test skipped")
+	}
+	src := filepath.Join("testdata", "photo-grid.heic")
+
+	dst := filepath.Join(t.TempDir(), "grid.jpg")
+	if err := tools.HEICToJPEG(context.Background(), src, dst); err != nil {
+		t.Fatalf("HEICToJPEG: %v", err)
+	}
+	out, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatalf("reading HEICToJPEG output: %v", err)
+	}
+	if !IsJPEG(out) || len(out) == 0 {
+		t.Errorf("HEICToJPEG output is not JPEG (%d bytes)", len(out))
+	}
+	img, err := jpeg.Decode(bytes.NewReader(out))
+	if err != nil {
+		t.Fatalf("decoding HEICToJPEG output: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 1024 || b.Dy() != 768 {
+		t.Errorf("HEICToJPEG grid dimensions = %dx%d, want 1024x768 (not a single 512x512 tile)", b.Dx(), b.Dy())
+	}
+
+	// No heif-dec: explicit error, no fallback to ffmpeg (which corrupts tiled HEIC).
+	noHeif := Tools{FFmpeg: tools.FFmpeg}
+	dst2 := filepath.Join(t.TempDir(), "nope.jpg")
+	err = noHeif.HEICToJPEG(context.Background(), src, dst2)
+	if err == nil || !strings.Contains(err.Error(), "libheif heif-dec unavailable") {
+		t.Errorf("HEICToJPEG without heif-dec: err = %v, want libheif heif-dec unavailable", err)
+	}
+	if _, statErr := os.Stat(dst2); !os.IsNotExist(statErr) {
+		t.Errorf("HEICToJPEG without heif-dec created an output file")
+	}
+
+	// No ffmpeg: explicit error as well.
+	noFFmpeg := Tools{HeifDec: tools.HeifDec}
+	dst3 := filepath.Join(t.TempDir(), "nope2.jpg")
+	err = noFFmpeg.HEICToJPEG(context.Background(), src, dst3)
+	if err == nil || !strings.Contains(err.Error(), "ffmpeg unavailable") {
+		t.Errorf("HEICToJPEG without ffmpeg: err = %v, want ffmpeg unavailable", err)
+	}
 }

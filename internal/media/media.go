@@ -1,5 +1,5 @@
 // Package media centralizes the accepted MIME types, content detection
-// and ffmpeg/ffprobe conversions (normalization of archive media).
+// and media conversions (libheif heif-dec for HEIC/HEIF, ffmpeg/ffprobe for normalization).
 package media
 
 import (
@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -25,13 +27,14 @@ const (
 	MimeM4A = "audio/x-m4a"
 )
 
-// Tools holds the resolved paths to ffmpeg and ffprobe ("" if unavailable).
+// Tools holds the resolved paths to ffmpeg, ffprobe and libheif heif-dec ("" if unavailable).
 type Tools struct {
 	FFmpeg  string
 	FFprobe string
+	HeifDec string
 }
 
-// Detect locates ffmpeg and ffprobe in PATH. A missing binary leaves its field empty.
+// Detect locates ffmpeg, ffprobe and heif-dec in PATH. A missing binary leaves its field empty.
 func Detect() Tools {
 	var t Tools
 	if p, err := exec.LookPath("ffmpeg"); err == nil {
@@ -39,6 +42,9 @@ func Detect() Tools {
 	}
 	if p, err := exec.LookPath("ffprobe"); err == nil {
 		t.FFprobe = p
+	}
+	if p, err := exec.LookPath("heif-dec"); err == nil {
+		t.HeifDec = p
 	}
 	return t
 }
@@ -239,9 +245,10 @@ func (t Tools) ProbeDurationMS(ctx context.Context, path string) (int64, error) 
 	return 0, errors.New("ffprobe: unknown duration")
 }
 
-// PhotoToJPEG converts a photo (PNG, WebP, HEIC, JPEG...) to a reasonable JPEG
-// (max side 2048 px, high quality) via ffmpeg. On failure, dst is removed
-// and the caller must copy the original (documented fallback).
+// PhotoToJPEG converts a non-HEIC photo (PNG, WebP, JPEG...) to a reasonable JPEG
+// (max side 2048 px, high quality) via ffmpeg. HEIC/HEIF must go through
+// HEICToJPEG: ffmpeg alone corrupts tiled HEIC photos (iPhone grids).
+// On failure, dst is removed and the caller must copy the original (documented fallback).
 func (t Tools) PhotoToJPEG(ctx context.Context, src, dst string) error {
 	if t.FFmpeg == "" {
 		return errors.New("ffmpeg unavailable")
@@ -271,6 +278,50 @@ func (t Tools) PhotoToJPEG(ctx context.Context, src, dst string) error {
 	head, err := readHead(dst, 3)
 	if err != nil || !IsJPEG(head) {
 		return errors.New("ffmpeg photo: output is not JPEG")
+	}
+	return nil
+}
+
+// HEICToJPEG decodes a HEIC/HEIF file with libheif heif-dec (which handles
+// tiled images produced by iPhones) and then re-encodes the decoded PNG to
+// JPEG via PhotoToJPEG (max side 2048 px, quality q2, metadata stripped).
+// There is deliberately no fallback to ffmpeg's native HEIC decoder: it
+// corrupts tiled HEIC photos. On failure dst is removed.
+func (t Tools) HEICToJPEG(ctx context.Context, src, dst string) error {
+	if t.HeifDec == "" {
+		return errors.New("libheif heif-dec unavailable")
+	}
+	if t.FFmpeg == "" {
+		return errors.New("ffmpeg unavailable")
+	}
+
+	tmpDir, err := os.MkdirTemp("", "capsule-heic-*")
+	if err != nil {
+		return fmt.Errorf("heif-dec temp directory: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	tmpPNG := filepath.Join(tmpDir, "decoded.png")
+
+	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, t.HeifDec, src, tmpPNG)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("heif-dec: %w (%s)", err, strings.TrimSpace(stderr.String()))
+	}
+	info, err := statFile(tmpPNG)
+	if err != nil || info == 0 {
+		return errors.New("heif-dec: empty output")
+	}
+	head, err := readHead(tmpPNG, 8)
+	if err != nil || !bytes.HasPrefix(head, []byte("\x89PNG\r\n\x1a\n")) {
+		return errors.New("heif-dec: output is not PNG")
+	}
+
+	if err := t.PhotoToJPEG(ctx, tmpPNG, dst); err != nil {
+		_ = os.Remove(dst)
+		return err
 	}
 	return nil
 }

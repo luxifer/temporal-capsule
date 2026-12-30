@@ -180,10 +180,18 @@ func BuildZip(ctx context.Context, in BuildInput, w io.Writer) (BuildStats, erro
 				break
 			}
 			dst := filepath.Join(stageDir, e.ID+".jpg")
-			if err := in.Tools.PhotoToJPEG(ctx, e.MediaPath, dst); err == nil {
+			var convErr error
+			if media.IsHEICLike(e.MediaMime) {
+				// Tiled HEIC/HEIF photos need libheif heif-dec; ffmpeg alone corrupts them.
+				convErr = in.Tools.HEICToJPEG(ctx, e.MediaPath, dst)
+			} else {
+				convErr = in.Tools.PhotoToJPEG(ctx, e.MediaPath, dst)
+			}
+			if convErr == nil {
 				medias[i] = &stagedMedia{zipName: e.ID + ".jpg", path: dst, mime: media.MimeJPEG}
 				stats.PhotosConverted++
 			} else {
+				err = convErr
 				_ = os.Remove(dst)
 				warnOnce("Photo normalization failed (%s): copying original.", err)
 				ext := media.ExtForMime(e.MediaMime)

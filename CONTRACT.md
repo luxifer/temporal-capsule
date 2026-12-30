@@ -7,7 +7,7 @@ Reference document for the Go backend and the TypeScript frontend. Do not edit t
 - Private application for at most two profiles, **entirely in English** (UI, API error messages, logs, archive `README.txt`), mobile-first, installable as a PWA (optional).
 - Collection at `https://temporal-capsule.luxifer.fr/c/<token>/`; the URL is logged at startup and stays identical as long as `/data` exists.
 - Each profile is created by entering a name through the capsule link. It receives a session cookie and a personal **recovery link** shown only once.
-- An entry = `text` (text), `photo` (one photo + optional caption), or `audio` (one audio + optional caption). A single medium per entry. Audio: 5 minutes maximum. Photos are stored and served as JPEG (max side 2048 px): HEIC/HEIF uploads are converted server-side to JPEG, and legacy HEIC/HEIF entries are normalised to JPEG at collection startup.
+- An entry = `text` (text), `photo` (one photo + optional caption), or `audio` (one audio + optional caption). A single medium per entry. Audio: 5 minutes maximum. Photos are stored and served as JPEG (max side 2048 px): HEIC/HEIF uploads are decoded with libheif (`heif-dec`) then converted server-side to JPEG by ffmpeg (tiled iPhone grids supported), and legacy HEIC/HEIF entries are normalised to JPEG at collection startup.
 - The other profile's entries are **redacted server-side**: the API only returns `id`, `kind`, `createdAt`, `timezone`, `author`, `redacted:true`. Never the text, the caption, the medium, the duration, the medium URL, or the `updatedAt`.
 - Each profile can edit or delete its own entries before sealing. The original `createdAt` is preserved.
 - Two-step confirmation: each profile toggles `ready`; when both are ready, the final `Seal the capsule` button unlocks for both. The final click locks the capsule and generates the archive.
@@ -33,6 +33,8 @@ Modes:
 
 - `capsule`: collection mode (PocketBase + API + embedded frontend).
 - `capsule serve-archive <path.zip>`: read-only mode. Does not initialise PocketBase, does not use `DATA_DIR`, extracts the ZIP into a temporary folder and serves the archive. `PORT` and `PUBLIC_URL` apply. Archive mode logs the public URL.
+
+Runtime tools: `ffmpeg`/`ffprobe` (audio MP3 conversion, JPEG resizing/re-encoding, photo normalisation at sealing) and `heif-dec` from `libheif-tools` (libheif 1.23: HEIC/HEIF decoding, including tiled iPhone grids). The Docker image installs both (`ffmpeg libheif-tools`); for a local binary, `heif-dec` must be in `PATH` in addition to `ffmpeg`/`ffprobe` to test HEIC/HEIF uploads.
 
 ## 3. Routes — collection mode
 
@@ -85,16 +87,16 @@ API errors are JSON `{"error":"code","message":"..."}` with an appropriate HTTP 
 - `POST /api/capsule/<token>/entries` — auth, `multipart/form-data` (also works for text only).
   - Fields: `kind` (`text|photo|audio`), `text` (body for `text`, optional caption for `photo`/`audio`; **required and non-empty after trim for `text` only**), `timezone` (IANA, optional, defaults to the profile's), `createdAt` (optional RFC3339, for offline drafts; defaults to now), `durationMs` (optional, audio), `media` (file, required for photo/audio, forbidden for text).
   - Limits: text ≤ 5000 characters, caption ≤ 1000 characters (optional, possibly empty, for `photo` and `audio`); photo ≤ 25 MB (`image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif`); audio ≤ 30 MB (`audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg`, `audio/wav`, `audio/x-m4a`) and duration ≤ 300,000 ms. Reject beyond that (413/422).
-  - HEIC/HEIF photos (`image/heic`, `image/heif`) are always accepted at upload but **converted server-side to JPEG (max side 2048 px) via ffmpeg before storage**. The POST/PUT response `mediaMime` (`image/jpeg`), the timeline and `GET /media/<id>` (`Content-Type: image/jpeg`) expose the converted JPEG; the stored file is that JPEG. If conversion fails (ffmpeg unavailable or unreadable HEIC/HEIF, even with a valid `ftyp heic` header): **422 `photo_conversion_failed`**, message `The HEIC/HEIF photo could not be converted to JPEG.`; no entry is created on POST, and on PUT the existing entry and media stay intact.
+  - HEIC/HEIF photos (`image/heic`, `image/heif`) are always accepted at upload but **converted server-side to JPEG (max side 2048 px) before storage: decoded with libheif (`heif-dec`), then resized/re-encoded to JPEG by ffmpeg**. Tiled iPhone HEICs (grids of 512x512 tiles) are supported. **ffmpeg alone is never used to decode HEIC/HEIF** (it only reads the first tile: white/corrupted image). The POST/PUT response `mediaMime` (`image/jpeg`), the timeline and `GET /media/<id>` (`Content-Type: image/jpeg`) expose the converted JPEG; the stored file is that JPEG. If `heif-dec` is missing, HEIC/HEIF decoding fails (unreadable file, even with a valid `ftyp heic` header) or the JPEG encoding fails: **422 `photo_conversion_failed`**, message `The HEIC/HEIF photo could not be converted to JPEG.`; no entry is created on POST, and on PUT the existing entry and media stay intact.
   - 201 with the full personal entry.
   - 409 `sealed` if sealed.
 - `PUT /api/capsule/<token>/entries/<id>` — auth, multipart, same fields as POST except `kind` and `createdAt`.
   - Own entries only; the other profile's entry → 404. Updates `text`, `timezone`, `durationMs` and replaces `media` if provided. Preserves `createdAt`, updates `updatedAt`. An empty `text` clears the caption of a `photo`/`audio` (no `caption_required` error: captions are optional).
-  - A replacement `media` for a `photo` may be HEIC/HEIF: it is converted to JPEG (same rules as POST; response `mediaMime` `image/jpeg`, media served as `image/jpeg`). On conversion failure: 422 `photo_conversion_failed` with the exact same message, the existing media is left intact.
+  - A replacement `media` for a `photo` may be HEIC/HEIF: it is converted to JPEG with libheif + ffmpeg (same rules as POST, incl. tiled iPhone grids; response `mediaMime` `image/jpeg`, media served as `image/jpeg`). On decoding/encoding failure (`heif-dec` missing or error, unreadable HEIC/HEIF, ffmpeg error): 422 `photo_conversion_failed` with the exact same message, the existing media is left intact.
   - 409 `sealed` if sealed.
 - `DELETE /api/capsule/<token>/entries/<id>` — auth, own entries only, 204. Deletes the medium. 409 `sealed` if sealed. The other profile's entry → 404.
 - `GET /api/capsule/<token>/media/<id>` — auth, owner only. Serves the file with its `Content-Type` (stored photos: `image/jpeg`, including former HEIC/HEIF), `Cache-Control: private, no-store`. The other profile's entry or a missing one → 404. Never serve someone else's medium.
-- **Legacy HEIC/HEIF normalisation**: at collection startup, entries already stored with `media_mime` `image/heic`/`image/heif` (older versions) are converted to JPEG (max side 2048 px via ffmpeg): the stored file is replaced, `media_mime` → `image/jpeg`, `updated_at` unchanged; this works on a sealed capsule too. Exact logs: `Converted legacy HEIC photo <id> to JPEG (<n> bytes)` on success; `Legacy HEIC photo <id> conversion failed: <err>` on failure (entry left intact, served as before).
+- **Legacy HEIC/HEIF normalisation**: at collection startup, entries already stored with `media_mime` `image/heic`/`image/heif` (older versions) are converted to JPEG via libheif (`heif-dec`) + ffmpeg (max side 2048 px, tiled grids supported): the stored file is replaced, `media_mime` → `image/jpeg`, `updated_at` unchanged; this works on a sealed capsule too. Exact logs: `Converted legacy HEIC photo <id> to JPEG (<n> bytes)` on success; `Legacy HEIC photo <id> conversion failed: <err>` on failure (entry left intact, served as before; a missing `heif-dec` fails here too).
 
 ### 3.5 Sealing
 
@@ -144,7 +146,7 @@ Every API error is `{"error":"<code>","message":"<English message>"}`. Codes are
 | 422 | `too_many_media` | More than one media file (`Only one media file is allowed per entry.`) |
 | 422 | `invalid_field` | File sent in a field other than `media` (`The file must be sent in the "media" field.`) |
 | 422 | `audio_too_long` | Declared or measured audio duration > 300,000 ms (`The audio is too long (max 5 minutes).`) |
-| 422 | **`photo_conversion_failed`** | **HEIC/HEIF → JPEG conversion failed (ffmpeg unavailable or unreadable HEIC/HEIF) on POST or PUT — exact message `The HEIC/HEIF photo could not be converted to JPEG.`** |
+| 422 | **`photo_conversion_failed`** | **HEIC/HEIF → JPEG conversion failed on POST or PUT: `heif-dec` (libheif) missing or decoding error, unreadable HEIC/HEIF (even with a valid `ftyp heic` header), or ffmpeg encoding error — exact message `The HEIC/HEIF photo could not be converted to JPEG.`** |
 | 500 | `seal_failed` | Archive export failed; the capsule remains unsealed (`Sealing failed; the capsule remains unsealed.`) |
 | 500 | `backup_failed` | Backup generation failed (`The backup failed.`) |
 | 500 | `internal_error` | Internal error |
@@ -165,7 +167,7 @@ capsule-december-2027.zip
     data.js               # window.__CAPSULE_ARCHIVE__ = {...}
     manifest... / sw.js / icons if present in dist (harmless)
     media/
-      <entryId>.jpg|png|webp|...   # photos: JPEG by default (HEIC/HEIF already converted at upload/startup); PNG/WebP normalised to JPEG when ffmpeg succeeds, otherwise original copied
+      <entryId>.jpg|png|webp|...   # photos: JPEG by default (HEIC/HEIF already decoded with libheif and converted at upload/startup); PNG/WebP normalised to JPEG when ffmpeg succeeds, otherwise original copied
       <entryId>.mp3                # audio converted if ffmpeg is available, otherwise original
 ```
 
@@ -201,7 +203,7 @@ window.__CAPSULE_ARCHIVE__ = {
 
 - `entries` is sorted by ascending `createdAt` (id as tie-breaker). All content is in clear text in the archive (honour rule).
 - The archive contains neither the capsule token, nor the download token, nor session data. `README.txt` contains the opening token and the public URL.
-- `media` is a JPEG in the normal case: HEIC/HEIF entries are already stored as JPEG (converted at upload or at collection startup), and PNG/WebP photos are normalised to JPEG at sealing when ffmpeg succeeds. If that final normalisation fails, a JPEG/PNG/WebP original is copied; the viewer uses `mediaMime`. For audio, prefer MP3; if ffmpeg fails, copy the original and set the correct `mediaMime`.
+- `media` is a JPEG in the normal case: HEIC/HEIF entries are already stored as JPEG (decoded with libheif and converted at upload or at collection startup), and PNG/WebP photos are normalised to JPEG at sealing when ffmpeg succeeds. If that final normalisation fails, a JPEG/PNG/WebP original is copied; the viewer uses `mediaMime`. For audio, prefer MP3; if ffmpeg fails, copy the original and set the correct `mediaMime`.
 
 ### 4.3 Logs
 
@@ -220,6 +222,8 @@ At collection startup, when normalising legacy HEIC/HEIF entries (one line per e
 Converted legacy HEIC photo <id> to JPEG (<n> bytes)     # success: file replaced, media_mime -> image/jpeg, updated_at unchanged
 Legacy HEIC photo <id> conversion failed: <err>          # failure: entry left intact
 ```
+
+Legacy conversion uses libheif (`heif-dec`) then ffmpeg JPEG (max side 2048 px); a missing `heif-dec` makes the conversion fail and logs the failure line, leaving the entry intact.
 
 When sealing (and on every restart if already sealed):
 
@@ -267,7 +271,7 @@ URLs must be computed with `PUBLIC_URL`/`OPENING_PUBLIC_URL` without a trailing 
   - Registration screen (name), "capsule full" screen if 2 profiles exist and there is no session (explains the recovery link).
   - After registration: show the recovery link and require that it has been saved (copy button + checkbox) before continuing.
   - Timeline: parchment cards, header with countdown; personal entries complete and editable/deletable; the other profile's entries redacted with a **visual redaction distinct per type** (text: struck-through text lines; photo: photo frame whose image is masked; audio: struck-through / masked sound wave, no duration shown), always with name, local date/time + timezone, type, and no content or medium loaded. The same per-type redaction applies in the archive viewer before `openingAt`.
-  - Composer: Text / Photo / Audio. Photo: input `accept="image/*"`, canvas compression (max 2048 px, JPEG ~0.82) before upload; HEIC/HEIF photos that the browser cannot decode are sent as-is (`image/heic`/`image/heif`) and converted server-side to JPEG — the POST/PUT response and the timeline expose `mediaMime: "image/jpeg"` and `GET /media/<id>` serves `Content-Type: image/jpeg`; on failure (422 `photo_conversion_failed`) show the API `message`. Audio: `MediaRecorder` with negotiated MIME (`audio/mp4` if supported, otherwise `audio/webm;codecs=opus`), timer, auto-stop at 5 min, preview. Caption optional for photo and audio (empty caption allowed; max 1000 characters).
+  - Composer: Text / Photo / Audio. Photo: input `accept="image/*"`, canvas compression (max 2048 px, JPEG ~0.82) before upload; HEIC/HEIF photos that the browser cannot decode are sent as-is (`image/heic`/`image/heif`) and converted server-side to JPEG (decoded with libheif, incl. tiled iPhone grids, then JPEG via ffmpeg) — the POST/PUT response and the timeline expose `mediaMime: "image/jpeg"` and `GET /media/<id>` serves `Content-Type: image/jpeg`; on failure (422 `photo_conversion_failed`) show the API `message`. Audio: `MediaRecorder` with negotiated MIME (`audio/mp4` if supported, otherwise `audio/webm;codecs=opus`), timer, auto-stop at 5 min, preview. Caption optional for photo and audio (empty caption allowed; max 1000 characters).
   - Offline drafts: IndexedDB (text/photo/audio as Blob), shown as "pending sync", sent automatically when the network returns or on focus. The "Ready to seal" button is disabled while unsynchronised drafts remain. Service worker for the app shell (never cache API responses).
   - Two-step confirmation: "Ready to seal" button (toggle), status text "Waiting for <partner>" / "<partner> is ready"; final "Seal the capsule" button when both are ready. Polling every ~4 s while the page is visible (no WebSocket required).
   - Sealing: on the final click, call `POST seal`; once sealed (or detected by polling), play the CSS/JS animation letter → envelope → wax seal "to open in december 2027" (~3–4 s, `prefers-reduced-motion` respected), then show the sealed page: download / copy the ZIP link buttons, SHA-256, opening link/token, countdown, reminder to store it on Drive and verify before teardown.
@@ -288,7 +292,7 @@ URLs must be computed with `PUBLIC_URL`/`OPENING_PUBLIC_URL` without a trailing 
 
 ## 8. Expected evidence
 
-- Backend: `go test ./...` (tests of the redaction rules, tokens/redirects, double ready, atomic sealing, ZIP, serve-archive, token persistence across restarts, English log lines, HEIC/HEIF → JPEG conversion on POST/PUT and 422 `photo_conversion_failed`, legacy HEIC/HEIF normalisation at startup including a sealed capsule), `go build`, manual curl walkthrough of the full flow.
+- Backend: `go test ./...` (tests of the redaction rules, tokens/redirects, double ready, atomic sealing, ZIP, serve-archive, token persistence across restarts, English log lines, HEIC/HEIF → JPEG conversion via libheif `heif-dec` + ffmpeg on POST/PUT including a tiled 2x2 iPhone-style HEIC that must give the full 1024x768 JPEG, 422 `photo_conversion_failed` when `heif-dec` is missing or decoding fails, legacy HEIC/HEIF normalisation at startup including a sealed capsule), `go build`, manual curl walkthrough of the full flow.
 - Frontend: `npm run build`, tests of the logical components where possible, TypeScript build without errors, English UI (no French strings left).
-- Integration: Docker build (if Docker is available), browser E2E: two profiles, contents, per-type redaction, two-step validation, sealing, ZIP, archive mode before/after `OPEN_AT`, log verification (`Capsule ready:`, `Archive served:`, …).
+- Integration: Docker build (if Docker is available; the runtime image must contain `heif-dec` from `libheif-tools`), API E2E harness (`scripts/e2e-api.sh`: HEIC/HEIF → JPEG including the tiled grid fixture → 1024x768 JPEG, corrupted HEIC → 422 `photo_conversion_failed`), browser E2E: two profiles, contents, per-type redaction, two-step validation, sealing, ZIP, archive mode before/after `OPEN_AT`, log verification (`Capsule ready:`, `Archive served:`, …).
 - No secrets (GitHub token, password) in the repository.

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"image/jpeg"
 	"io"
 	"os"
 	"path/filepath"
@@ -407,4 +408,72 @@ func TestBuildZipDeterministicContentDigest(t *testing.T) {
 	if !bytes.Equal(z1["README.txt"], z2["README.txt"]) || !bytes.Equal(z1["tok/data.js"], z2["tok/data.js"]) {
 		t.Errorf("README/data.js are not deterministic")
 	}
+}
+
+// TestBuildZipHEICGridConversionWithLibheif verifies a photo still marked
+// image/heic is converted through libheif heif-dec to the full 1024x768 JPEG
+// frame (not the 512x512 tile ffmpeg alone would produce, and not the fallback).
+func TestBuildZipHEICGridConversionWithLibheif(t *testing.T) {
+	tools := media.Detect()
+	if tools.FFmpeg == "" || tools.HeifDec == "" {
+		t.Skip("ffmpeg or libheif heif-dec missing: HEIC archive test skipped")
+	}
+	gridPath := filepath.Join("..", "media", "testdata", "photo-grid.heic")
+	if _, err := os.Stat(gridPath); err != nil {
+		t.Fatalf("grid fixture missing: %v", err)
+	}
+	entries := []Entry{
+		{ID: "grid", Kind: "photo", Text: "Grid photo", Timezone: "UTC", CreatedAt: "2027-01-01T00:00:00Z", CreatedAtNS: 1, AuthorName: "A", MediaPath: gridPath, MediaMime: "image/heic"},
+	}
+	var buf bytes.Buffer
+	logs := 0
+	stats, err := BuildZip(context.Background(), BuildInput{
+		OpeningAt:    "2027-12-25T18:00:00Z",
+		SealedAt:     "2027-12-26T00:00:00Z",
+		OpeningToken: "tok",
+		OpeningURL:   "/tok/",
+		DistFS:       testDistFS(),
+		Entries:      entries,
+		Tools:        tools,
+		Logf:         func(string, ...any) { logs++ },
+	}, &buf)
+	if err != nil {
+		t.Fatalf("BuildZip: %v", err)
+	}
+	if stats.PhotosConverted != 1 || stats.Fallbacks != 0 || stats.Media != 1 {
+		t.Errorf("unexpected stats: %+v", stats)
+	}
+	if logs != 0 {
+		t.Errorf("HEIC conversion should not log a fallback warning, got %d log(s)", logs)
+	}
+	z := readZipMap(t, buf.Bytes())
+	if _, hasFallback := z["tok/media/grid.heic"]; hasFallback {
+		t.Errorf("HEIC grid fell back to original file instead of converting")
+	}
+	jpg, ok := z["tok/media/grid.jpg"]
+	if !ok {
+		t.Fatalf("tok/media/grid.jpg missing from ZIP (entries: %v)", keysOfZip(z))
+	}
+	if !bytes.HasPrefix(jpg, []byte{0xFF, 0xD8, 0xFF}) {
+		t.Errorf("grid JPEG does not start with FF D8 FF")
+	}
+	img, err := jpeg.Decode(bytes.NewReader(jpg))
+	if err != nil {
+		t.Fatalf("decoding grid JPEG from ZIP: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 1024 || b.Dy() != 768 {
+		t.Errorf("grid JPEG dimensions in ZIP = %dx%d, want 1024x768", b.Dx(), b.Dy())
+	}
+	data := parseDataJS(t, z["tok/data.js"])
+	if len(data.Entries) != 1 || data.Entries[0]["media"] != "media/grid.jpg" || data.Entries[0]["mediaMime"] != "image/jpeg" {
+		t.Errorf("data.js entry not pointing to converted JPEG: %v", data.Entries)
+	}
+}
+
+func keysOfZip(z map[string][]byte) []string {
+	out := make([]string, 0, len(z))
+	for k := range z {
+		out = append(out, k)
+	}
+	return out
 }

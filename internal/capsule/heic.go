@@ -43,10 +43,11 @@ func jpegFileSize(path string) (int64, error) {
 	return info.Size(), nil
 }
 
-// convertHEICToJPEG converts srcPath (HEIC/HEIF) to JPEG via ffmpeg into a new
-// temporary file in the media directory. On success it returns the temporary
-// JPEG path and its real size; the caller must remove both srcPath and the
-// returned file. On failure no output temporary file is left behind.
+// convertHEICToJPEG converts srcPath (HEIC/HEIF) to JPEG via libheif heif-dec
+// followed by ffmpeg, into a new temporary file in the media directory. On
+// success it returns the temporary JPEG path and its real size; the caller must
+// remove both srcPath and the returned file. On failure no output temporary
+// file is left behind.
 func (a *App) convertHEICToJPEG(ctx context.Context, srcPath string) (string, int64, error) {
 	out, err := os.CreateTemp(a.mediaDir, ".tmp-heic-*.jpg")
 	if err != nil {
@@ -59,7 +60,7 @@ func (a *App) convertHEICToJPEG(ctx context.Context, srcPath string) (string, in
 	}
 	// ffmpeg creates the output itself.
 	_ = os.Remove(jpegPath)
-	if err := a.tools.PhotoToJPEG(ctx, srcPath, jpegPath); err != nil {
+	if err := a.tools.HEICToJPEG(ctx, srcPath, jpegPath); err != nil {
 		_ = os.Remove(jpegPath)
 		return "", 0, err
 	}

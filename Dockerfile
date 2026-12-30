@@ -60,10 +60,14 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 # ---------------------------------------------------------------------------
 FROM ${RUNTIME_IMAGE} AS runtime
 
-# ffmpeg: audio conversion (MP3) and photo normalisation when sealing.
+# ffmpeg: audio conversion (MP3), JPEG re-encoding/resizing (max 2048 px) of photos and photo
+#   normalisation when sealing. ffmpeg alone is NOT used to decode HEIC/HEIF: it only decodes the
+#   first tile of tiled iPhone HEICs (white/corrupted image).
+# libheif-tools: heif-dec (libheif) decodes HEIC/HEIF, including tiled iPhone grid images, before
+#   ffmpeg resizes/re-encodes them to JPEG; heif-info is used for diagnostics.
 # ca-certificates: possible HTTPS calls. tzdata: IANA timezones (Europe/Paris, America/Mexico_City…).
 # wget (busybox) is already present in Alpine for the HEALTHCHECK.
-RUN apk add --no-cache ffmpeg ca-certificates tzdata \
+RUN apk add --no-cache ffmpeg libheif-tools ca-certificates tzdata \
     && mkdir -p /data /archive
 
 COPY --from=back /out/capsule /usr/local/bin/capsule

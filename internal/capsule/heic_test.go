@@ -2,6 +2,7 @@ package capsule
 
 import (
 	"bytes"
+	"image/jpeg"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,8 +20,26 @@ import (
 func requireFFmpeg(t *testing.T) {
 	t.Helper()
 	if media.Detect().FFmpeg == "" {
-		t.Skip("ffmpeg missing: HEIC conversion tests skipped")
+		t.Skip("ffmpeg missing: test skipped")
 	}
+}
+
+func requireHEICConversion(t *testing.T) {
+	t.Helper()
+	tools := media.Detect()
+	if tools.FFmpeg == "" || tools.HeifDec == "" {
+		t.Skip("ffmpeg or libheif heif-dec missing: HEIC conversion tests skipped")
+	}
+}
+
+func jpegDimensions(t *testing.T, data []byte) (int, int) {
+	t.Helper()
+	img, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("decoding JPEG: %v (%d bytes)", err, len(data))
+	}
+	b := img.Bounds()
+	return b.Dx(), b.Dy()
 }
 
 func heicFixture(t *testing.T, name string) []byte {
@@ -107,7 +126,7 @@ func fetchMedia(t *testing.T, e *testEnv, c *http.Client, entryID string) []byte
 // accepted, converted to JPEG on disk, mediaMime image/jpeg, media_size = JPEG
 // size, and GET /media serves JPEG with Content-Type image/jpeg.
 func TestHEICPhotoUploadConvertedToJPEG(t *testing.T) {
-	requireFFmpeg(t)
+	requireHEICConversion(t)
 	e := newTestEnv(t, nil)
 	alice := e.client()
 	e.register(alice, "Alice", "UTC")
@@ -179,7 +198,7 @@ func TestHEICPhotoUploadConvertedToJPEG(t *testing.T) {
 // TestHEICPhotoReplacementConverted covers PUT replacing an existing photo with
 // a HEIC file: converted to JPEG, old stored file removed, entry updated.
 func TestHEICPhotoReplacementConverted(t *testing.T) {
-	requireFFmpeg(t)
+	requireHEICConversion(t)
 	e := newTestEnv(t, nil)
 	alice := e.client()
 	e.register(alice, "Alice", "UTC")
@@ -233,7 +252,7 @@ func TestHEICPhotoReplacementConverted(t *testing.T) {
 // (valid magic, ffmpeg failure): 422 photo_conversion_failed, no entry created
 // or modified, no temp file left in mediaDir.
 func TestHEICPhotoCorruptConversionFails(t *testing.T) {
-	requireFFmpeg(t)
+	requireHEICConversion(t)
 	e := newTestEnv(t, nil)
 	alice := e.client()
 	e.register(alice, "Alice", "UTC")
@@ -334,7 +353,7 @@ func timelineEntry(t *testing.T, e *testEnv, c *http.Client, id string) map[stri
 // to JPEG in place, DB update, unchanged timestamps, timeline/GET media, log
 // emission, and idempotence on the next restart.
 func TestLegacyHEICMigrationOnStartup(t *testing.T) {
-	requireFFmpeg(t)
+	requireHEICConversion(t)
 	e := newTestEnv(t, nil)
 	alice := e.client()
 	reg := e.register(alice, "Alice", "Europe/Paris")
@@ -420,7 +439,7 @@ func TestLegacyHEICMigrationOnStartup(t *testing.T) {
 // TestLegacyHEICMigrationOnSealedCapsule verifies the startup migration also
 // fixes legacy HEIC media on a sealed capsule (internal format fix, not an edit).
 func TestLegacyHEICMigrationOnSealedCapsule(t *testing.T) {
-	requireFFmpeg(t)
+	requireHEICConversion(t)
 	e := newTestEnv(t, nil)
 	alice := e.client()
 	reg := e.register(alice, "Alice", "Europe/Paris")
@@ -471,7 +490,7 @@ func TestLegacyHEICMigrationOnSealedCapsule(t *testing.T) {
 // undecodable legacy photo only logs a failure and leaves the entry intact,
 // without preventing startup.
 func TestLegacyHEICMigrationFailureKeepsEntry(t *testing.T) {
-	requireFFmpeg(t)
+	requireHEICConversion(t)
 	e := newTestEnv(t, nil)
 	alice := e.client()
 	reg := e.register(alice, "Alice", "Europe/Paris")
@@ -524,6 +543,140 @@ func TestLegacyHEICMigrationFailureKeepsEntry(t *testing.T) {
 	}
 	if n := countEntries(t, e); n != 2 {
 		t.Errorf("entries after failed migration = %d, want 2", n)
+	}
+	assertNoTempMediaFiles(t, e)
+}
+
+// TestHEICGridPhotoUploadFullFrame is the regression test for tiled HEIC
+// (iPhone grids): the full 1024x768 frame must be decoded via libheif heif-dec,
+// not the single 512x512 tile that ffmpeg alone produced.
+func TestHEICGridPhotoUploadFullFrame(t *testing.T) {
+	requireHEICConversion(t)
+	e := newTestEnv(t, nil)
+	alice := e.client()
+	e.register(alice, "Alice", "UTC")
+
+	resp, data := e.createPhoto(alice, "Grid photo", heicFixture(t, "photo-grid.heic"), "image/heic", "photo-grid.heic")
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("grid HEIC upload: status %d, body %s", resp.StatusCode, data)
+	}
+	entry := decodeEntry(t, data)
+	if entry.Kind != "photo" || entry.MediaMime != "image/jpeg" {
+		t.Errorf("grid HEIC entry: %+v", entry)
+	}
+	row := storedPhoto(t, e, entry.ID)
+	if row.MediaMime != "image/jpeg" {
+		t.Errorf("grid HEIC stored media_mime = %q, want image/jpeg", row.MediaMime)
+	}
+	disk, err := os.ReadFile(filepath.Join(e.dir, "media", row.MediaFile))
+	if err != nil {
+		t.Fatalf("reading stored grid JPEG: %v", err)
+	}
+	assertJPEGBytes(t, disk, "grid HEIC stored file")
+	if w, h := jpegDimensions(t, disk); w != 1024 || h != 768 {
+		t.Errorf("grid HEIC stored JPEG dimensions = %dx%d, want 1024x768 (tiled frame, not 512x512)", w, h)
+	}
+	if int64(len(disk)) != row.MediaSize {
+		t.Errorf("grid HEIC media_size = %d, actual JPEG size = %d", row.MediaSize, len(disk))
+	}
+	served := fetchMedia(t, e, alice, entry.ID)
+	if w, h := jpegDimensions(t, served); w != 1024 || h != 768 {
+		t.Errorf("GET /media grid JPEG dimensions = %dx%d, want 1024x768", w, h)
+	}
+	if !bytes.Equal(served, disk) {
+		t.Errorf("GET /media grid JPEG differs from stored file")
+	}
+	tl := e.timeline(alice)
+	ent := timelineEntry(t, e, alice, entry.ID)
+	if ent["mediaMime"] != "image/jpeg" {
+		t.Errorf("grid HEIC timeline mediaMime = %v, want image/jpeg", ent["mediaMime"])
+	}
+	if len(tl.Entries) != 1 {
+		t.Errorf("grid HEIC timeline entries = %d, want 1", len(tl.Entries))
+	}
+	assertNoTempMediaFiles(t, e)
+}
+
+// TestLegacyHEICGridMigrationFullFrame verifies the startup migration decodes
+// a stored tiled HEIC (photo-grid.heic) to the full 1024x768 JPEG frame.
+func TestLegacyHEICGridMigrationFullFrame(t *testing.T) {
+	requireHEICConversion(t)
+	e := newTestEnv(t, nil)
+	alice := e.client()
+	reg := e.register(alice, "Alice", "Europe/Paris")
+
+	gridData := heicFixture(t, "photo-grid.heic")
+	writeLegacyMedia(t, e, "legacy-grid.bin", gridData)
+	insertLegacyPhoto(t, e, "legacy-grid", reg.Profile.ID, "Legacy grid", "2027-07-01T10:00:00Z", 6000,
+		"2027-07-01T10:05:00Z", "legacy-grid.bin", "image/heic", int64(len(gridData)))
+
+	e.restart()
+
+	row := storedPhoto(t, e, "legacy-grid")
+	if row.MediaMime != "image/jpeg" {
+		t.Errorf("legacy grid: media_mime = %q, want image/jpeg", row.MediaMime)
+	}
+	if row.MediaFile != "legacy-grid.bin" {
+		t.Errorf("legacy grid: media_file = %q, want legacy-grid.bin", row.MediaFile)
+	}
+	if row.Body != "Legacy grid" || row.CreatedAt != "2027-07-01T10:00:00Z" || row.UpdatedAt != "2027-07-01T10:05:00Z" {
+		t.Errorf("legacy grid: content/timestamps changed: %+v", row)
+	}
+	disk, err := os.ReadFile(filepath.Join(e.dir, "media", "legacy-grid.bin"))
+	if err != nil {
+		t.Fatalf("reading migrated grid file: %v", err)
+	}
+	assertJPEGBytes(t, disk, "legacy grid migrated file")
+	if w, h := jpegDimensions(t, disk); w != 1024 || h != 768 {
+		t.Errorf("legacy grid migrated JPEG dimensions = %dx%d, want 1024x768", w, h)
+	}
+	if int64(len(disk)) != row.MediaSize {
+		t.Errorf("legacy grid: media_size = %d, actual JPEG size = %d", row.MediaSize, len(disk))
+	}
+	if !e.logs.Contains("Converted legacy HEIC photo legacy-grid to JPEG (" + strconv.Itoa(len(disk)) + " bytes)") {
+		t.Errorf("legacy grid: conversion log line missing")
+	}
+	ent := timelineEntry(t, e, alice, "legacy-grid")
+	if ent["mediaMime"] != "image/jpeg" {
+		t.Errorf("legacy grid timeline mediaMime = %v, want image/jpeg", ent["mediaMime"])
+	}
+	served := fetchMedia(t, e, alice, "legacy-grid")
+	if w, h := jpegDimensions(t, served); w != 1024 || h != 768 {
+		t.Errorf("legacy grid GET /media dimensions = %dx%d, want 1024x768", w, h)
+	}
+	if !bytes.Equal(served, disk) {
+		t.Errorf("legacy grid GET /media differs from migrated JPEG")
+	}
+	assertNoTempMediaFiles(t, e)
+}
+
+// TestHEICUploadWithoutHeifDecFails proves there is no silent fallback to
+// ffmpeg when libheif heif-dec is missing: the upload fails with 422
+// photo_conversion_failed and leaves no entry or temporary file.
+func TestHEICUploadWithoutHeifDecFails(t *testing.T) {
+	requireFFmpeg(t)
+	e := newTestEnv(t, nil)
+	alice := e.client()
+	e.register(alice, "Alice", "UTC")
+	// Simulate a host without heif-dec: ffmpeg is still available.
+	e.app.tools.HeifDec = ""
+
+	beforeFiles := e.mediaFiles()
+	resp, data := e.createPhoto(alice, "No heif-dec", heicFixture(t, "photo-grid.heic"), "image/heic", "photo-grid.heic")
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("HEIC without heif-dec: status %d, want 422, body %s", resp.StatusCode, data)
+	}
+	if code := errCode(t, data); code != "photo_conversion_failed" {
+		t.Errorf("HEIC without heif-dec: error code %q, want photo_conversion_failed", code)
+	}
+	if !strings.Contains(string(data), "The HEIC/HEIF photo could not be converted to JPEG.") {
+		t.Errorf("HEIC without heif-dec: exact English message missing: %s", data)
+	}
+	if n := countEntries(t, e); n != 0 {
+		t.Errorf("HEIC without heif-dec created %d entries, want 0", n)
+	}
+	if got := e.mediaFiles(); len(got) != len(beforeFiles) {
+		t.Errorf("HEIC without heif-dec left media files: %v (before %v)", got, beforeFiles)
 	}
 	assertNoTempMediaFiles(t, e)
 }
