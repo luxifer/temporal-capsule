@@ -122,7 +122,7 @@ Cross-cutting rules:
   = its creation instant. 4xx error → `error` state (retry / delete); 5xx or
   network → `pending`, retried automatically. The draft can be deleted. "Ready to
   seal" is disabled as long as a draft remains, with an explanation.
-- **Service worker** (`public/sw.js`, cache `capsule-shell-v2`): precaches the shell
+- **Service worker** (`public/sw.js`, cache `capsule-shell-v3`): precaches the shell
   and the bundles referenced by `index.html`, cache-first with network fallback.
   Never caches `/api/`, `/d/`, `/recover/`, nor non-GET/Range requests. Offline,
   the shell comes from the cache and the app shows "Unable to reach the capsule".

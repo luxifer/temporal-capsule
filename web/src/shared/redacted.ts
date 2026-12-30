@@ -14,12 +14,17 @@ export interface RedactedBodyOptions {
   note: string;
 }
 
-/** Word widths (% of the line width) for the fake lines of writing. */
+/**
+ * Word widths (% of the line width) for the fake lines of writing: 4-5 short
+ * words per line, each line ending before ~80 % of the width so that the
+ * crossed-out strokes stay inside each word (ragged right edge like writing).
+ */
 const TEXT_LINES: number[][] = [
-  [30, 22, 33],
-  [17, 36, 25],
-  [40, 15, 27],
-  [27, 31],
+  [18, 12, 22, 14, 9],
+  [10, 24, 13, 19, 11],
+  [22, 11, 16, 9, 15],
+  [15, 21, 12, 18],
+  [12, 17, 22, 13, 8],
 ];
 
 /** Bar heights (% of the wave height) of the fake waveform: purely decorative. */
