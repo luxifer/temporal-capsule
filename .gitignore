@@ -1,0 +1,45 @@
+# Dependencies and builds
+node_modules/
+web/node_modules/
+web/dist/
+web/.vite/
+web/coverage/
+web/test-results/
+web/test-artifacts/
+web/playwright-report/
+web/blob-report/
+capsule
+capsule.exe
+*.exe
+*.test
+*.out
+
+# Local data, sealed archives, encrypted backups
+/data/
+/archives/
+/backups/
+data/
+archives/
+backups/
+*.zip
+*.7z
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Logs and misc
+__pycache__/
+*.pyc
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+tmp/
+
+data-*/

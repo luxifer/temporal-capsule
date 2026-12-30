@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#1c120c" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta
+      name="description"
+      content="Sealed archive of the time capsule — to be opened in December 2027."
+    />
+    <title>Temporal Capsule — Sealed archive</title>
+    <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+    <style>
+      html {
+        background: #1a110b;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- The archive data is written by the backend into ./data.js,
+         before the viewer bundle. No network call is made. -->
+    <script src="./data.js"></script>
+    <div id="archive-app">
+      <noscript>
+        <p class="noscript">
+          This sealed archive needs JavaScript to open. Enable it in your browser settings, then
+          reload this page.
+        </p>
+      </noscript>
+    </div>
+    <script type="module" src="./src/archive/main.ts"></script>
+  </body>
+</html>

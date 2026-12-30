@@ -1,0 +1,237 @@
+/* =========================================================================
+   Sealed archive viewer (archive.html)
+   ========================================================================= */
+
+.archive {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.archive__bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(720px 520px at 50% 8%, rgba(212, 150, 70, 0.16), transparent 68%),
+    radial-gradient(640px 520px at 50% 100%, rgba(138, 26, 28, 0.16), transparent 70%);
+}
+
+.archive__main {
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: calc(1.55rem + env(safe-area-inset-top)) 0.95rem calc(2.6rem + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+}
+
+.archive__head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0 0.15rem;
+  text-align: center;
+}
+
+.archive__kicker {
+  color: var(--gold);
+}
+
+.archive__title {
+  font-size: clamp(1.9rem, 7.8vw, 2.7rem);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--cream);
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.55);
+}
+
+.archive__title-accent {
+  font-size: 1.12em;
+  font-weight: 400;
+  color: var(--gold-soft);
+}
+
+.archive__meta {
+  font-size: 0.86rem;
+  color: var(--cream-dim);
+  opacity: 0.86;
+}
+
+.archive__content {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  min-width: 0;
+}
+
+.archive__foot {
+  margin-top: 1.5rem;
+  padding: 0 0.8rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  text-align: center;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--cream-dim);
+  opacity: 0.74;
+}
+
+.archive__foot .ornament {
+  color: var(--gold);
+}
+
+/* -------------------------------------------------------------------------
+   Sealed parchment + countdown
+   ------------------------------------------------------------------------- */
+
+.archive-scroll-wrap {
+  width: 100%;
+}
+
+.archive-scroll {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 2.05rem 1.2rem 1.85rem;
+  text-align: center;
+}
+
+.archive-scroll__title {
+  margin-top: 0.1rem;
+  font-size: clamp(2.15rem, 9.4vw, 3rem);
+  font-weight: 400;
+  line-height: 1.05;
+  color: var(--ink-0);
+}
+
+.archive-scroll__lead {
+  max-width: 27rem;
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--ink-1);
+}
+
+.archive-scroll__seal {
+  margin: 0.5rem 0 0.25rem;
+  line-height: 0;
+}
+
+.archive-countdown {
+  width: 100%;
+  margin-top: 0.3rem;
+}
+
+.archive-countdown__note {
+  margin-top: 0.6rem;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.archive-countdown__note--now {
+  color: var(--wax-2);
+  font-weight: 700;
+}
+
+.archive-redacted-explain {
+  margin: -0.25rem 0.15rem 0.85rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--cream-dim);
+  opacity: 0.9;
+}
+
+/* -------------------------------------------------------------------------
+   Memories list (redacted before, revealed after)
+   ------------------------------------------------------------------------- */
+
+.archive-list .entry--sealed {
+  /* Same parchment, slightly darker to convey "still sealed". */
+  background-image:
+    var(--grain),
+    radial-gradient(120% 90% at 10% 6%, rgba(255, 251, 236, 0.6) 0%, rgba(255, 251, 236, 0) 46%),
+    radial-gradient(95% 85% at 94% 98%, rgba(110, 66, 26, 0.4) 0%, rgba(110, 66, 26, 0) 58%),
+    linear-gradient(133deg, #efddb8 0%, #e6d0a2 40%, #dcc08a 75%, #cfae74 100%);
+}
+
+.archive-opened {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.archive-opened-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.95rem 0.9rem;
+  min-width: 0;
+}
+
+.archive-opened-banner__seal {
+  flex: none;
+  line-height: 0;
+  transform: rotate(-8deg);
+}
+
+.archive-opened-banner__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.archive-opened-banner__title {
+  font-size: clamp(1.45rem, 5.8vw, 1.9rem);
+  font-weight: 400;
+  line-height: 1.14;
+  color: var(--ink-0);
+}
+
+.archive-opened-banner__meta {
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.archive-list--opened .entry {
+  padding: 1.05rem 1rem 1.1rem;
+}
+
+.archive-error {
+  align-items: flex-start;
+}
+
+/* Smooth scrolling disabled for the reveal, no motion imposed */
+.archive.is-revealing .archive-opened-banner {
+  animation: archive-banner-in 0.5s ease both;
+}
+
+@keyframes archive-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 350px) {
+  .archive-opened-banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

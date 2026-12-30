@@ -1,0 +1,56 @@
+# Temporal Capsule — COLLECTION mode (TrueNAS SCALE / docker compose)
+#
+# Role: collect the two profiles' memories via
+#        https://temporal-capsule.luxifer.fr/c/<token>/
+#        All data (PocketBase database, media, sealed archive, backups) lives in ./data.
+#
+# Getting started (folder containing this file):
+#   1. Create the .env file next to this compose file (not versioned):
+#        printf 'BACKUP_PASSWORD=%s\n' 'choose-a-long-and-unique-password' > .env
+#      (or define BACKUP_PASSWORD in the environment / TrueNAS UI)
+#   2. Start:
+#        docker compose -f docker-compose.collect.yml up -d
+#   3. Retrieve the capsule link from the logs:
+#        docker compose -f docker-compose.collect.yml logs | grep "Capsule ready"
+#
+# Reverse proxy: point https://temporal-capsule.luxifer.fr to the host on port 8090 (HTTP),
+# forward X-Forwarded-Proto: https, allow ~35 MB request bodies. No WebSocket required.
+
+services:
+  temporal-capsule:
+    image: ghcr.io/luxifer/temporal-capsule:latest
+    container_name: temporal-capsule
+    restart: unless-stopped
+
+    # Application HTTP port (the reverse proxy connects to it over HTTP).
+    # Change the left-hand side (host) if 8090 is already in use; keep 8090 on the right.
+    ports:
+      - "8090:8090"
+
+    environment:
+      # Public base WITHOUT trailing slash: used to build the /c/<token>/, /recover/…, /d/… links
+      PUBLIC_URL: https://temporal-capsule.luxifer.fr
+      # Public base of the future static copy (archive mode), WITHOUT trailing slash.
+      OPENING_PUBLIC_URL: https://ouverture.temporal-capsule.luxifer.fr
+      # Opening instant (RFC3339, UTC): 25 December 2027, 19:00 in Paris / 12:00 in Mexico City.
+      OPEN_AT: "2027-12-25T18:00:00Z"
+      # Password of the daily AES-256 encrypted backup (DATA_DIR/backups/).
+      # Required here: :? makes startup fail with a clear message if it is missing.
+      # NEVER write a real password into this versioned file.
+      BACKUP_PASSWORD: ${BACKUP_PASSWORD:?Set BACKUP_PASSWORD in .env or in the environment}
+      # Timezone used for the container log timestamps.
+      TZ: Europe/Paris
+
+    volumes:
+      # All persistent data: PocketBase database, media, archive/, backups/.
+      # The ./data folder is created when needed; it must stay on backed-up storage.
+      # The container runs as root (UID 0): compatible with a TrueNAS bind mount without chown.
+      - ./data:/data
+
+    # Hardening: no privilege escalation. Capabilities are not dropped from root:
+    # CAP_DAC_OVERRIDE allows writing into a TrueNAS dataset owned by another UID
+    # (e.g. apps:apps) without having to change the bind mount permissions.
+    security_opt:
+      - no-new-privileges:true
+
+    # The image HEALTHCHECK queries GET /healthz every 30 s.

@@ -1,0 +1,308 @@
+/* =========================================================================
+   Redacted memories (the other person's memories, archive before opening).
+   Three visually distinct decorative variants, 100% DOM/CSS: crossed-out
+   text lines, tilted parchment photo frame under a wax stamp, barred audio
+   wave. No external image, no content, no media.
+   ========================================================================= */
+
+.entry__redacted {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.redacted {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* ---- Shared note under the variant -------------------------------------- */
+
+.redacted-note {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  color: var(--ink-2);
+  letter-spacing: 0.015em;
+}
+
+.redacted-note .icon-wrap {
+  font-size: 1rem;
+}
+
+/* ---- Text: crossed-out lines of writing --------------------------------- */
+
+.redacted--text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.72rem 0.78rem 0.66rem;
+  border-radius: 9px 7px 10px 8px / 8px 10px 7px 9px;
+  background: linear-gradient(180deg, rgba(42, 26, 14, 0.16), rgba(42, 26, 14, 0.045));
+  border: 1px dashed rgba(74, 47, 26, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 246, 224, 0.35);
+}
+
+.redacted-text__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.56rem;
+  padding: 0.12rem 0.05rem;
+}
+
+.redacted-text__line {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.34rem;
+  height: 0.62rem;
+  padding-right: 0.15rem;
+}
+
+.redacted-text__word {
+  display: block;
+  flex: none;
+  height: 0.5rem;
+  border-radius: 3px 2px 3px 2px / 2px 3px 2px 3px;
+  background: linear-gradient(180deg, rgba(62, 40, 22, 0.46) 0%, rgba(28, 17, 9, 0.74) 100%);
+  box-shadow: 0 1px 0 rgba(255, 240, 210, 0.2);
+}
+
+.redacted-text__line:nth-child(2n) .redacted-text__word {
+  height: 0.46rem;
+  opacity: 0.88;
+}
+
+.redacted-text__line::before,
+.redacted-text__line::after {
+  content: '';
+  position: absolute;
+  left: -0.14rem;
+  border-radius: 2px 3px 2px 2px;
+  background: linear-gradient(180deg, #33221a 0%, #150d08 58%, #24160d 100%);
+  box-shadow:
+    0 1px 0 rgba(255, 240, 210, 0.2),
+    inset 0 1px 2px rgba(0, 0, 0, 0.55);
+  transform-origin: left center;
+}
+
+.redacted-text__line::before {
+  top: 0.14rem;
+  width: 103%;
+  height: 0.2rem;
+  transform: rotate(-1.15deg);
+}
+
+.redacted-text__line::after {
+  bottom: 0.08rem;
+  left: -0.08rem;
+  width: 98%;
+  height: 0.13rem;
+  transform: rotate(0.85deg);
+  opacity: 0.82;
+}
+
+.redacted-text__line:nth-child(2n)::before {
+  transform: rotate(0.7deg);
+}
+
+.redacted-text__line:nth-child(3n)::after {
+  transform: rotate(-0.55deg);
+}
+
+.redacted-text__label {
+  align-self: flex-end;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+/* ---- Photo: tilted parchment photo frame, masked image, wax stamp ------- */
+
+.redacted--photo {
+  display: flex;
+  justify-content: center;
+  padding: 0.62rem 0.35rem 0.35rem;
+}
+
+.redacted-photo__frame {
+  position: relative;
+  width: min(14.5rem, 84%);
+  padding: 0.7rem 0.62rem 0.55rem;
+  transform: rotate(-2.4deg);
+  border-radius: 3px 4px 3px 4px;
+  background:
+    var(--grain-light),
+    linear-gradient(168deg, #fcf2dc 0%, #f4e4c2 46%, #e6cfa1 100%);
+  border: 1px solid rgba(86, 54, 25, 0.45);
+  box-shadow:
+    0 1px 0 rgba(255, 252, 240, 0.8) inset,
+    0 0 0 1px rgba(86, 54, 25, 0.08) inset,
+    0 12px 20px -14px rgba(24, 12, 4, 0.8),
+    0 3px 6px rgba(40, 22, 8, 0.26);
+}
+
+.redacted-photo__tape {
+  position: absolute;
+  top: -0.5rem;
+  left: 50%;
+  width: 3.6rem;
+  height: 1rem;
+  transform: translateX(-50%) rotate(-3.5deg);
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 250, 232, 0.18) 0 2px, transparent 2px 6px),
+    linear-gradient(180deg, rgba(228, 204, 152, 0.95), rgba(196, 165, 108, 0.92));
+  border-left: 1px dashed rgba(110, 76, 34, 0.4);
+  border-right: 1px dashed rgba(110, 76, 34, 0.4);
+  box-shadow: 0 1px 2px rgba(40, 22, 8, 0.28);
+}
+
+.redacted-photo__image {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 2px;
+  background:
+    repeating-linear-gradient(135deg, rgba(255, 244, 220, 0.09) 0 2px, transparent 2px 7px),
+    repeating-linear-gradient(45deg, rgba(255, 244, 220, 0.045) 0 1px, transparent 1px 6px),
+    linear-gradient(155deg, #2f1e12 0%, #150d08 52%, #24160d 100%);
+  box-shadow:
+    0 0 0 2px rgba(240, 220, 180, 0.28) inset,
+    0 2px 10px rgba(0, 0, 0, 0.65) inset,
+    0 1px 0 rgba(86, 54, 25, 0.3);
+}
+
+.redacted-photo__seal {
+  position: absolute;
+  right: 0.55rem;
+  bottom: 0.5rem;
+  width: 2.5rem;
+  height: 2.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: #fbe4c4;
+  background: radial-gradient(circle at 34% 28%, #d04240 0%, #a11d20 44%, #761216 72%, #520b0f 100%);
+  box-shadow:
+    0 0 0 2px rgba(82, 11, 15, 0.35),
+    inset 0 1px 1px rgba(255, 210, 180, 0.45),
+    inset 0 -2px 3px rgba(40, 4, 6, 0.55),
+    0 2px 4px rgba(20, 8, 2, 0.55);
+  transform: rotate(9deg);
+}
+
+.redacted-photo__seal .icon {
+  width: 1.2rem;
+  height: 1.2rem;
+  opacity: 0.92;
+}
+
+.redacted-photo__label {
+  display: block;
+  margin-top: 0.5rem;
+  text-align: center;
+  font-family: var(--font-serif);
+  font-size: 0.92rem;
+  font-style: italic;
+  line-height: 1.25;
+  letter-spacing: 0.015em;
+  color: var(--ink-1);
+}
+
+/* ---- Audio: ghost player with barred fake waveform ---------------------- */
+
+.redacted--audio {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 0.68rem;
+  row-gap: 0.4rem;
+  padding: 0.7rem 0.76rem 0.64rem;
+  border-radius: 9px 7px 10px 8px / 8px 10px 7px 9px;
+  background: linear-gradient(180deg, rgba(42, 26, 14, 0.16), rgba(42, 26, 14, 0.045));
+  border: 1px dashed rgba(74, 47, 26, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 246, 224, 0.35);
+}
+
+.redacted-audio__badge {
+  width: 2.35rem;
+  height: 2.35rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--ink-0);
+  background: radial-gradient(circle at 34% 28%, rgba(255, 249, 232, 0.78), rgba(214, 182, 125, 0.6));
+  border: 1px solid rgba(74, 47, 26, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 240, 0.55),
+    0 1px 2px rgba(40, 22, 8, 0.25);
+}
+
+.redacted-audio__badge .icon {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+.redacted-audio__wave {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  height: 2.4rem;
+  min-width: 0;
+  padding: 0 0.1rem;
+}
+
+.redacted-audio__bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  max-width: 0.3rem;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #3d2919 0%, #170e08 100%);
+  box-shadow: 0 1px 0 rgba(255, 240, 210, 0.14);
+  opacity: 0.78;
+}
+
+.redacted-audio__strike {
+  position: absolute;
+  left: -0.12rem;
+  right: -0.12rem;
+  top: 50%;
+  height: 0.26rem;
+  border-radius: 3px 2px 3px 2px;
+  background: linear-gradient(180deg, #33221a 0%, #150d08 58%, #24160d 100%);
+  box-shadow:
+    0 1px 0 rgba(255, 240, 210, 0.2),
+    inset 0 1px 2px rgba(0, 0, 0, 0.55);
+  transform: translateY(-50%) rotate(-4deg);
+}
+
+.redacted-audio__strike::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0.2rem;
+  height: 0.11rem;
+  border-radius: 2px;
+  background: rgba(24, 14, 8, 0.78);
+  transform: rotate(3deg);
+  transform-origin: left center;
+}
+
+.redacted-audio__label {
+  grid-column: 2;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}

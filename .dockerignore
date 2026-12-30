@@ -1,0 +1,58 @@
+# Docker build context — keep only what the front and back stages need.
+
+# VCS / tools / docs (not needed in the image)
+.git
+.gitignore
+.gitattributes
+.DS_Store
+Thumbs.db
+*.md
+!web/README.md
+docker-compose*.yml
+.env
+.env.*
+!.env.example
+Dockerfile
+.dockerignore
+
+# Frontend: dependencies and build output (the front stage rebuilds web/dist;
+# the back stage only receives the dist produced by the front stage).
+node_modules
+**/node_modules
+web/dist
+web/.vite
+web/coverage
+web/test-results
+web/test-artifacts
+web/playwright-report
+web/blob-report
+web/.playwright
+
+# Local data, archives, backups, secrets, logs
+data
+**/data
+archives
+archives/**
+backups
+**/backups
+*.zip
+*.7z
+*.log
+*.pem
+*.key
+secrets
+secrets/**
+
+# Scripts, test harnesses and local binaries
+scripts
+capsule
+capsule.exe
+*.exe
+*.test
+*.out
+
+# Misc
+.vscode
+.idea
+tmp
+**/tmp

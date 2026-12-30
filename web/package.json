@@ -1,0 +1,21 @@
+{
+  "name": "temporal-capsule-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Temporal Capsule frontend: memory collection and sealed archive viewer.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview:mock": "node scripts/mock-server.mjs",
+    "icons": "node scripts/make-icons.mjs",
+    "test:e2e": "node scripts/e2e.mjs",
+    "test:e2e:real": "node scripts/e2e-real.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

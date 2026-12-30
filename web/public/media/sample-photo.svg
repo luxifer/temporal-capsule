@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" role="img" aria-label="Sample photo: paper landscape at dawn">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b2a4a"/>
+      <stop offset="0.45" stop-color="#a4553f"/>
+      <stop offset="0.75" stop-color="#e6a65c"/>
+      <stop offset="1" stop-color="#f6d79b"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#fff4d6"/>
+      <stop offset="0.6" stop-color="#ffd27d"/>
+      <stop offset="1" stop-color="#ffd27d" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hill1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5a3a2a"/>
+      <stop offset="1" stop-color="#2f1d14"/>
+    </linearGradient>
+    <linearGradient id="hill2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a241a"/>
+      <stop offset="1" stop-color="#1b100b"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="800" fill="url(#sky)"/>
+  <circle cx="760" cy="520" r="260" fill="url(#sun)" opacity="0.85"/>
+  <circle cx="760" cy="520" r="74" fill="#fff0cc"/>
+  <g opacity="0.5" fill="#2a1a26">
+    <ellipse cx="250" cy="210" rx="170" ry="28"/>
+    <ellipse cx="880" cy="160" rx="210" ry="30"/>
+    <ellipse cx="560" cy="270" rx="150" ry="20"/>
+  </g>
+  <path d="M0 560 C 180 480, 330 500, 480 560 C 620 615, 760 560, 920 520 C 1040 490, 1140 510, 1200 540 L1200 800 L0 800 Z" fill="url(#hill1)"/>
+  <path d="M0 650 C 150 610, 300 640, 470 670 C 640 700, 800 640, 980 640 C 1090 640, 1160 660, 1200 670 L1200 800 L0 800 Z" fill="url(#hill2)"/>
+  <g fill="#f6e6c4" opacity="0.8">
+    <circle cx="220" cy="150" r="3"/>
+    <circle cx="340" cy="110" r="2"/>
+    <circle cx="470" cy="170" r="2.5"/>
+    <circle cx="1030" cy="120" r="2.5"/>
+    <circle cx="1110" cy="230" r="2"/>
+  </g>
+  <text x="600" y="748" text-anchor="middle" font-family="Georgia, serif" font-size="30" fill="#f6e6c4" opacity="0.85" font-style="italic">Sample photo — to be replaced by your memories</text>
+</svg>

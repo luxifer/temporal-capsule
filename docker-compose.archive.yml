@@ -1,0 +1,54 @@
+# Temporal Capsule — ARCHIVE mode (opening, December 2027; TrueNAS SCALE / docker compose)
+#
+# Role: serve the sealed capsule (ZIP) read-only, on 25 December 2027 at 18:00 UTC,
+#        under https://ouverture.temporal-capsule.luxifer.fr/<token>/.
+#        No database, no /data volume, no writes: the ZIP is mounted read-only
+#        and extracted into a temporary in-memory folder (tmpfs).
+#
+# Prerequisite: have downloaded capsule-december-2027.zip from the secret download link
+#               and placed it in ./archives/ next to this file.
+#
+# Start:   docker compose -f docker-compose.archive.yml up -d
+# Logs:    docker compose -f docker-compose.archive.yml logs | grep "Archive served"
+# Stop:    docker compose -f docker-compose.archive.yml down
+#
+# Reverse proxy: point https://ouverture.temporal-capsule.luxifer.fr to the host on port 8090
+# (or adapt it below). HTTPS is required. No WebSocket required. Range requests
+# (audio on mobile) must be let through by the proxy.
+
+services:
+  temporal-capsule-archive:
+    image: ghcr.io/luxifer/temporal-capsule:latest
+    container_name: temporal-capsule-archive
+    restart: unless-stopped
+
+    # Same host port as collection mode: do not run both files at the same time on the same host,
+    # or change the left-hand side (e.g. "8091:8090") if needed.
+    ports:
+      - "8090:8090"
+
+    # Archive mode command: `capsule serve-archive <path to the ZIP>`.
+    # The path is the one inside the container (see the volume below), not the host path.
+    command: ["serve-archive", "/archive/capsule-december-2027.zip"]
+
+    environment:
+      # Public base of the archive server, WITHOUT trailing slash: logged and used for redirects.
+      PUBLIC_URL: https://ouverture.temporal-capsule.luxifer.fr
+      TZ: Europe/Paris
+      # OPEN_AT is not needed here: data.js embeds openingAt, the viewer decides client-side.
+
+    volumes:
+      # The sealed ZIP, mounted read-only. Adapt the file name if needed.
+      - ./archives/capsule-december-2027.zip:/archive/capsule-december-2027.zip:ro
+
+    # Hardening: read-only root filesystem; only /tmp (tmpfs) is writable
+    # for extracting the ZIP at startup. No /data volume is mounted.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=256m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+    # The image HEALTHCHECK queries GET /healthz every 30 s.
