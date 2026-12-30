@@ -122,7 +122,7 @@ Cross-cutting rules:
   = its creation instant. 4xx error → `error` state (retry / delete); 5xx or
   network → `pending`, retried automatically. The draft can be deleted. "Ready to
   seal" is disabled as long as a draft remains, with an explanation.
-- **Service worker** (`public/sw.js`, cache `capsule-shell-v3`): precaches the shell
+- **Service worker** (`public/sw.js`, cache `capsule-shell-v4`): precaches the shell
   and the bundles referenced by `index.html`, cache-first with network fallback.
   Never caches `/api/`, `/d/`, `/recover/`, nor non-GET/Range requests. Offline,
   the shell comes from the cache and the app shows "Unable to reach the capsule".
@@ -177,9 +177,12 @@ granted). It always stops the server and writes:
   archive, 4 animation frames, evidence);
 - `test-artifacts/capsule-december-2027.zip` (ZIP actually downloaded by the browser).
 
-Scenarios covered (18 steps): sign-up + errors + time zones + recovery link,
+Scenarios covered (19 steps): sign-up + errors + time zones + recovery link,
 capsule full + working recovery link in a fresh browser, offline draft then
-auto sync, photo compressed to 2048 px, photo without caption (offline draft
+auto sync, photo compressed to 2048 px, HEIC/HEIF photo with a dedicated
+parchment preview card (no broken `<img>`, no alt text), POST sent as
+`image/heic`, clean "Photo unavailable" timeline fallback (mock keeps the raw
+HEIC bytes) then deleted, photo without caption (offline draft
 synced, `text=""`, editable), audio without caption then with caption
 (MediaRecorder + timer), strict redaction (DOM, network, API keys), edit +
 confirmed delete, double validation, sealing animation (~3–4.5 s, overlay
@@ -204,12 +207,15 @@ and a test `BACKUP_PASSWORD` (never logged). It reads the URLs and the SHA-256
 back from the server's contractual logs then runs `capsule.exe serve-archive <zip>`
 on another port with the same `OPEN_AT`.
 
-The deadline is set by default to +105 s (`E2E_OPEN_DELAY_MS` to adjust): the
-harness runs 17 steps, and the full collect journey (sign-ups, offline drafts,
-photos with and without caption, audio with and without caption, redaction,
-edit/delete, double validation, animated sealing, ZIP downloaded with a `data.js`
-where the captionless photo appears with `text=""`, immutability checks) takes
-~80 s, leaving ~20 s to verify the sealed archive before the automatic reveal
+The deadline is set by default to +120 s (`E2E_OPEN_DELAY_MS` to adjust): the
+harness runs 18 steps, and the full collect journey (sign-ups, offline drafts,
+photos with and without caption, HEIC photo uploaded with `scripts/fixtures/synthetic.heic`
+-> dedicated preview card without `<img>`/alt -> real conversion to JPEG by the
+server (`mediaMime image/jpeg`, decoded photo, deleted afterwards), audio with
+and without caption, redaction, edit/delete, double validation, animated sealing,
+ZIP downloaded with a `data.js` where the captionless photo appears with
+`text=""`, immutability checks) takes ~90 s, leaving ~30 s to verify the sealed
+archive before the automatic reveal
 without reload. Prerequisites:
 up-to-date `capsule.exe`, portable Go if needed to rebuild it, `ffmpeg`/`ffprobe`
 in PATH, Edge installed.

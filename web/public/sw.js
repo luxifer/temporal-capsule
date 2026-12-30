@@ -5,7 +5,7 @@
  * Authorization request). Offline drafts live in IndexedDB, not in this cache.
  */
 
-const SW_VERSION = 'v3';
+const SW_VERSION = 'v4';
 const CACHE_PREFIX = 'capsule-shell-';
 const CACHE_NAME = `${CACHE_PREFIX}${SW_VERSION}`;
 

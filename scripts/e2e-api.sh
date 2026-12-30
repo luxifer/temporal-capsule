@@ -338,10 +338,23 @@ ff -f lavfi -i "sine=frequency=660:duration=2" -ar 16000 -ac 1 /media/audio-bob.
 printf 'not a media file\n' > "$WORK/media/note.txt"
 SAVE_ME="$(ff -f lavfi -i "testsrc=size=260x180:rate=1" -frames:v 1 /media/photo-bob.png && echo ok || true)"
 [ "$SAVE_ME" = ok ] || fail "generating photo-bob.png"
-for f in photo-alice.jpg photo-alice-2.png photo-bob.png audio-alice.wav audio-bob.wav; do
+# Synthetic HEIC/HEIF fixtures (240x180, no user content) copied into the working folder,
+# plus a corrupted HEIC: valid ftyp "heic" header followed by garbage, so the MIME/magic
+# checks pass but the ffmpeg conversion must fail (422 photo_conversion_failed).
+cp "$SCRIPT_DIR/e2e/fixtures/photo.heic" "$WORK/media/photo.heic" || fail "copying the HEIC fixture (scripts/e2e/fixtures/photo.heic)"
+cp "$SCRIPT_DIR/e2e/fixtures/photo.heif" "$WORK/media/photo.heif" || fail "copying the HEIF fixture (scripts/e2e/fixtures/photo.heif)"
+python3 - "$WORK/media/corrupt.heic" <<'PY' || fail "generating corrupt.heic"
+import struct, sys
+brands = b"heic" + b"\x00\x00\x00\x00" + b"mif1heic"
+ftyp = struct.pack(">I", 8 + len(brands)) + b"ftyp" + brands
+garbage = bytes((i * 37 + 11) & 0xFF for i in range(96))
+with open(sys.argv[1], "wb") as fh:
+    fh.write(ftyp + garbage)
+PY
+for f in photo-alice.jpg photo-alice-2.png photo-bob.png audio-alice.wav audio-bob.wav photo.heic photo.heif corrupt.heic; do
   [ -s "$WORK/media/$f" ] || fail "missing test media: $f"
 done
-ok "media generated: 3 images (JPEG/PNG), 2 WAV audio files, 1 invalid text file"
+ok "media generated: 3 images (JPEG/PNG), 2 WAV audio files, 1 invalid text file, HEIC/HEIF fixtures, 1 corrupted HEIC"
 
 # =============================================================================
 section "1. Collection startup, /healthz, \"Capsule ready\" log line"
@@ -742,6 +755,103 @@ request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/timeline"
 expect_status 200 "timeline after deleting the photo without caption"
 if grep -qF "$TMP_PHOTO_NC" "$BODY"; then fail "photo without caption: test entry still present after deletion"; fi
 ok "PUT photo: caption added then cleared (text=\"\", 200, read back from the timeline), test entry deleted (204)"
+
+# HEIC/HEIF photos are accepted at upload but converted server-side to JPEG (max side 2048 px):
+# the POST/PUT response (mediaMime=image/jpeg), the timeline and GET /media/<id>
+# (Content-Type image/jpeg, magic bytes FF D8 FF) expose the converted JPEG, never the raw HEIC/HEIF.
+# Temporary entries are deleted so the 6 sealed entries are not disturbed.
+request "$WORK/jarA" POST "$BASE/api/capsule/$TOKEN/entries" -F "kind=photo" -F "media=@$WORK/media/photo.heic;type=image/heic" --form-string "text=HEIC photo converted" --form-string "createdAt=2026-12-04T12:00:00Z"
+expect_status 201 "POST HEIC photo"
+save tmp_heic.json
+TMP_HEIC="$(jget "$WORK/tmp_heic.json" 'd["id"]')"
+assert_eq "$(jget "$WORK/tmp_heic.json" 'd.get("kind")')" "photo" "HEIC photo: kind"
+assert_eq "$(jget "$WORK/tmp_heic.json" 'd.get("mediaMime")')" "image/jpeg" "HEIC photo: response mediaMime image/jpeg"
+assert_eq "$(jget "$WORK/tmp_heic.json" 'd.get("mediaUrl")')" "/api/capsule/$TOKEN/media/$TMP_HEIC" "HEIC photo: mediaUrl"
+assert_eq "$(jget "$WORK/tmp_heic.json" 'd.get("text")')" "HEIC photo converted" "HEIC photo: caption preserved"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/timeline"
+expect_status 200 "timeline after HEIC photo"
+assert_eq "$(jget "$BODY" "len([e for e in d['entries'] if e['id']=='$TMP_HEIC'])")" "1" "HEIC photo: present once in the timeline"
+assert_eq "$(jget "$BODY" "[e for e in d['entries'] if e['id']=='$TMP_HEIC'][0]['mediaMime']")" "image/jpeg" "HEIC photo: timeline mediaMime image/jpeg"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/media/$TMP_HEIC"
+expect_status 200 "GET HEIC photo media (converted)"
+grep -i '^Content-Type:' "$HDRS" | grep -qi '^Content-Type: image/jpeg' || fail "HEIC photo: GET media Content-Type image/jpeg expected (got: $(grep -i '^Content-Type:' "$HDRS" | tr -d '\r'))"
+has_hdr "Cache-Control" "private" && has_hdr "Cache-Control" "no-store" || fail "HEIC photo: GET media Cache-Control private, no-store expected"
+assert_robots "GET converted HEIC photo media"
+curl -sS -o "$WORK/dl-heic.jpg" -b "$WORK/jarA" "$BASE/api/capsule/$TOKEN/media/$TMP_HEIC" || fail "downloading converted HEIC photo"
+[ "$(head -c 3 "$WORK/dl-heic.jpg" | od -An -tx1 | tr -d ' \n')" = "ffd8ff" ] || fail "HEIC photo: served media does not start with JPEG magic FF D8 FF"
+if cmp -s "$WORK/dl-heic.jpg" "$WORK/media/photo.heic"; then fail "HEIC photo: served media is still the original HEIC file"; fi
+request "$WORK/jarA" DELETE "$BASE/api/capsule/$TOKEN/entries/$TMP_HEIC"
+expect_status 204 "DELETE HEIC photo (test entry)"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/media/$TMP_HEIC"
+expect_status 404 "HEIC photo: media deleted with the entry"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/timeline"
+expect_status 200 "timeline after deleting the HEIC photo"
+if grep -qF "$TMP_HEIC" "$BODY"; then fail "HEIC photo: test entry still present after deletion"; fi
+ok "POST HEIC photo → 201 (mediaMime=image/jpeg), timeline and GET media expose the JPEG (Content-Type image/jpeg, FF D8 FF), test entry deleted (204)"
+
+request "$WORK/jarA" POST "$BASE/api/capsule/$TOKEN/entries" -F "kind=photo" -F "media=@$WORK/media/photo.heif;type=image/heif" --form-string "text=HEIF photo converted" --form-string "createdAt=2026-12-04T12:05:00Z"
+expect_status 201 "POST HEIF photo"
+save tmp_heif.json
+TMP_HEIF="$(jget "$WORK/tmp_heif.json" 'd["id"]')"
+assert_eq "$(jget "$WORK/tmp_heif.json" 'd.get("mediaMime")')" "image/jpeg" "HEIF photo: response mediaMime image/jpeg"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/media/$TMP_HEIF"
+expect_status 200 "GET HEIF photo media (converted)"
+grep -i '^Content-Type:' "$HDRS" | grep -qi '^Content-Type: image/jpeg' || fail "HEIF photo: GET media Content-Type image/jpeg expected (got: $(grep -i '^Content-Type:' "$HDRS" | tr -d '\r'))"
+curl -sS -o "$WORK/dl-heif.jpg" -b "$WORK/jarA" "$BASE/api/capsule/$TOKEN/media/$TMP_HEIF" || fail "downloading converted HEIF photo"
+[ "$(head -c 3 "$WORK/dl-heif.jpg" | od -An -tx1 | tr -d ' \n')" = "ffd8ff" ] || fail "HEIF photo: served media does not start with JPEG magic FF D8 FF"
+request "$WORK/jarA" DELETE "$BASE/api/capsule/$TOKEN/entries/$TMP_HEIF"
+expect_status 204 "DELETE HEIF photo (test entry)"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/timeline"
+expect_status 200 "timeline after deleting the HEIF photo"
+if grep -qF "$TMP_HEIF" "$BODY"; then fail "HEIF photo: test entry still present after deletion"; fi
+ok "POST HEIF photo → 201 (mediaMime=image/jpeg), GET media served as JPEG (Content-Type image/jpeg, FF D8 FF), test entry deleted (204)"
+
+# PUT replacement: a JPEG photo replaced by a HEIC photo is converted again; a corrupted HEIC
+# replacement is refused with 422 photo_conversion_failed and leaves the existing entry/media intact.
+request "$WORK/jarA" POST "$BASE/api/capsule/$TOKEN/entries" -F "kind=photo" -F "media=@$WORK/media/photo-alice.jpg;type=image/jpeg" --form-string "text=Photo to replace by HEIC" --form-string "createdAt=2026-12-04T12:10:00Z"
+expect_status 201 "POST JPEG photo to replace by HEIC"
+save tmp_heic_replace.json
+TMP_HEIC_PUT="$(jget "$WORK/tmp_heic_replace.json" 'd["id"]')"
+request "$WORK/jarA" PUT "$BASE/api/capsule/$TOKEN/entries/$TMP_HEIC_PUT" -F "media=@$WORK/media/photo.heic;type=image/heic" --form-string "text=Replaced by HEIC"
+expect_status 200 "PUT photo: JPEG replaced by HEIC"
+save tmp_heic_put.json
+assert_eq "$(jget "$WORK/tmp_heic_put.json" 'd.get("mediaMime")')" "image/jpeg" "PUT HEIC: mediaMime image/jpeg"
+assert_eq "$(jget "$WORK/tmp_heic_put.json" 'd.get("text")')" "Replaced by HEIC" "PUT HEIC: caption updated"
+same_instant "$(jget "$WORK/tmp_heic_put.json" 'd.get("createdAt")')" "2026-12-04T12:10:00Z" || fail "PUT HEIC: createdAt not preserved"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/media/$TMP_HEIC_PUT"
+expect_status 200 "GET media after HEIC replacement"
+grep -i '^Content-Type:' "$HDRS" | grep -qi '^Content-Type: image/jpeg' || fail "PUT HEIC: GET media Content-Type image/jpeg expected (got: $(grep -i '^Content-Type:' "$HDRS" | tr -d '\r'))"
+curl -sS -o "$WORK/dl-heic-put.jpg" -b "$WORK/jarA" "$BASE/api/capsule/$TOKEN/media/$TMP_HEIC_PUT" || fail "downloading media after HEIC replacement"
+[ "$(head -c 3 "$WORK/dl-heic-put.jpg" | od -An -tx1 | tr -d ' \n')" = "ffd8ff" ] || fail "PUT HEIC: served media does not start with JPEG magic FF D8 FF"
+if cmp -s "$WORK/dl-heic-put.jpg" "$WORK/media/photo-alice.jpg"; then fail "PUT HEIC: served media is still the previous JPEG"; fi
+if cmp -s "$WORK/dl-heic-put.jpg" "$WORK/media/photo.heic"; then fail "PUT HEIC: served media is the raw HEIC file"; fi
+HEIC_PUT_SHA="$(sha256sum "$WORK/dl-heic-put.jpg" | awk '{print $1}')"
+request "$WORK/jarA" PUT "$BASE/api/capsule/$TOKEN/entries/$TMP_HEIC_PUT" -F "media=@$WORK/media/corrupt.heic;type=image/heic" --form-string "text=Should not be applied"
+expect_error "corrupted HEIC photo (PUT replacement)" 422 "photo_conversion_failed"
+assert_eq "$(jget "$BODY" 'd.get("message","")')" "The HEIC/HEIF photo could not be converted to JPEG." "corrupted HEIC (PUT): error message"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/media/$TMP_HEIC_PUT"
+expect_status 200 "media still served after failed HEIC replacement"
+grep -i '^Content-Type:' "$HDRS" | grep -qi '^Content-Type: image/jpeg' || fail "failed HEIC replacement: media no longer served as image/jpeg"
+curl -sS -o "$WORK/dl-heic-put-2.jpg" -b "$WORK/jarA" "$BASE/api/capsule/$TOKEN/media/$TMP_HEIC_PUT" || fail "downloading media after failed HEIC replacement"
+assert_eq "$(sha256sum "$WORK/dl-heic-put-2.jpg" | awk '{print $1}')" "$HEIC_PUT_SHA" "failed HEIC replacement: media bytes changed"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/timeline"
+expect_status 200 "timeline after failed HEIC replacement"
+assert_eq "$(jget "$BODY" "[e for e in d['entries'] if e['id']=='$TMP_HEIC_PUT'][0]['text']")" "Replaced by HEIC" "failed HEIC replacement: caption unchanged"
+ok "PUT photo: JPEG replaced by HEIC → 200 (mediaMime=image/jpeg), media re-served as JPEG (FF D8 FF), createdAt preserved; corrupted HEIC replacement refused 422 and existing media/caption left intact"
+request "$WORK/jarA" DELETE "$BASE/api/capsule/$TOKEN/entries/$TMP_HEIC_PUT"
+expect_status 204 "DELETE photo after HEIC replacement (test entry)"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/timeline"
+expect_status 200 "timeline after deleting the HEIC replacement entry"
+if grep -qF "$TMP_HEIC_PUT" "$BODY"; then fail "HEIC replacement: test entry still present after deletion"; fi
+
+# Corrupted HEIC on POST: valid ftyp "heic" header + garbage → 422 photo_conversion_failed,
+# exact message, no entry created (the timeline still holds the 6 expected entries).
+request "$WORK/jarA" POST "$BASE/api/capsule/$TOKEN/entries" -F "kind=photo" -F "media=@$WORK/media/corrupt.heic;type=image/heic" --form-string "text=Corrupted HEIC photo" --form-string "createdAt=2026-12-04T12:20:00Z"
+expect_error "corrupted HEIC photo (POST)" 422 "photo_conversion_failed"
+assert_eq "$(jget "$BODY" 'd.get("message","")')" "The HEIC/HEIF photo could not be converted to JPEG." "corrupted HEIC (POST): error message"
+request "$WORK/jarA" GET "$BASE/api/capsule/$TOKEN/timeline"
+expect_status 200 "timeline after refused corrupted HEIC POST"
+assert_eq "$(jget "$BODY" "len(d['entries'])")" "6" "corrupted HEIC (POST): no entry created (still 6 entries)"
 
 request "$WORK/jarA" POST "$BASE/api/capsule/$TOKEN/entries" -F "kind=text" -F "media=@$WORK/media/photo-alice.jpg;type=image/jpeg" --form-string "text=Text with forbidden media"
 expect_refused "kind=text with a media file" 400 422

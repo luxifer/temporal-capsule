@@ -8,19 +8,17 @@ web/test-results/
 web/test-artifacts/
 web/playwright-report/
 web/blob-report/
-capsule
+/capsule
 capsule.exe
 *.exe
 *.test
 *.out
 
-# Local data, sealed archives, encrypted backups
+# Local data, sealed archives, encrypted backups (repository root only: never ignore a source folder)
 /data/
 /archives/
 /backups/
-data/
-archives/
-backups/
+/data-*/
 *.zip
 *.7z
 
@@ -30,7 +28,7 @@ backups/
 !.env.example
 *.pem
 *.key
-secrets/
+/secrets/
 
 # Logs and misc
 __pycache__/
@@ -40,6 +38,4 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
-tmp/
-
-data-*/
+/tmp/

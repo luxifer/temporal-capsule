@@ -675,6 +675,96 @@
   margin: 0 auto;
 }
 
+/* HEIC/HEIF photo that the browser cannot decode: dedicated parchment card
+   (no <img>, no broken image, no alt text), announcing the server conversion. */
+.media-preview--heic {
+  background:
+    var(--grain-light),
+    linear-gradient(168deg, rgba(252, 242, 220, 0.96) 0%, rgba(238, 221, 187, 0.94) 100%);
+  border: 1px dashed rgba(86, 54, 25, 0.55);
+  box-shadow:
+    0 1px 0 rgba(255, 252, 240, 0.7) inset,
+    0 8px 18px -12px rgba(40, 20, 5, 0.5);
+}
+
+.heic-preview {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-height: 7.25rem;
+  padding: 0.95rem 0.9rem;
+}
+
+.heic-preview__icon {
+  flex: none;
+  width: 3.1rem;
+  height: 3.1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--ink-0);
+  background: radial-gradient(circle at 34% 28%, rgba(255, 249, 232, 0.88), rgba(214, 182, 125, 0.66));
+  border: 1px solid rgba(74, 47, 26, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 240, 0.55),
+    0 1px 2px rgba(40, 22, 8, 0.25);
+}
+
+.heic-preview__icon .icon {
+  width: 1.55rem;
+  height: 1.55rem;
+}
+
+.heic-preview__text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.heic-preview__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.06rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--ink-0);
+}
+
+.heic-preview__sub {
+  margin: 0;
+  font-size: 0.83rem;
+  line-height: 1.38;
+  color: var(--ink-2);
+}
+
+/* Discreet fallback replacing an image preview that cannot be decoded. */
+.media-preview--unavailable {
+  background:
+    var(--grain-light),
+    linear-gradient(180deg, rgba(252, 242, 220, 0.92), rgba(236, 216, 174, 0.88));
+  border-style: dashed;
+}
+
+.media-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 7.25rem;
+  padding: 1rem 0.8rem;
+  text-align: center;
+  font-size: 0.86rem;
+  color: var(--ink-2);
+}
+
+.media-unavailable .icon-wrap {
+  font-size: 1.5rem;
+  opacity: 0.8;
+}
+
 .media-meta {
   display: flex;
   flex-wrap: wrap;

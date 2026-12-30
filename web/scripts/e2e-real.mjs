@@ -41,7 +41,7 @@ const BACKUP_PASSWORD = 'e2e-test-password-do-not-log';
 // screenshots, photos with/without caption, audio and the sealing animation)
 // AND verify the sealed archive before the deadline (~20 s margin).
 // Can be overridden via E2E_OPEN_DELAY_MS.
-const OPEN_DELAY_MS = Number(process.env.E2E_OPEN_DELAY_MS || 105000);
+const OPEN_DELAY_MS = Number(process.env.E2E_OPEN_DELAY_MS || 120000);
 const openAtDate = new Date(Math.ceil((Date.now() + OPEN_DELAY_MS) / 1000) * 1000);
 const OPEN_AT = `${openAtDate.toISOString().slice(0, 19)}Z`;
 const OPENING_AT_MS = openAtDate.getTime();
@@ -1120,6 +1120,203 @@ async function main() {
     assert(!(await stolen.text()).includes('secret of the butterflies'), 'no content in the 404 response');
 
     return `3 decorative redaction variants (audio/text/photo) side by side, temporary photo removed; 2 redacted cards (6 strict keys), 0 audio, 2 distinct media (Camille's photos only), Mateo media -> 404, targets < 44px: ${audit.small.length}`;
+  });
+
+  await step('HEIC photo (profile 1): dedicated preview (no img, no alt), real server conversion to JPEG, photo displayed (naturalWidth > 0), Mateo sees only the photo redaction, then deleted', async () => {
+    const heicPath = join(HERE, 'fixtures', 'synthetic.heic');
+    assert(existsSync(heicPath), `missing HEIC fixture: ${heicPath}`);
+    const fixtureBytes = readFileSync(heicPath);
+    const beforeA = await apiJson(ctxA, `/api/capsule/${token}/timeline`);
+    assertEq(beforeA.entries.length, 5, '5 entries before the HEIC upload');
+    const heicCaption = 'HEIC photo converted by the real server.';
+
+    await openComposer(pageA);
+    await pageA.click('[data-testid=tab-photo]');
+    const hint = (await pageA.textContent('.media-block .field__hint')) || '';
+    assert(/HEIC\/HEIF photos are converted to JPEG by the server/.test(hint), `unexpected photo hint: ${hint}`);
+    assert(/Accepted formats: JPEG, PNG, WebP, HEIC, HEIF/.test(hint), `unexpected accepted formats: ${hint}`);
+    await pageA.setInputFiles('[data-testid=photo-input]', heicPath);
+    await pageA.waitForSelector('[data-testid=photo-preview-heic]', { timeout: 15000 });
+    const preview = await pageA.evaluate(() => {
+      const card = document.querySelector('[data-testid=photo-preview]');
+      const inner = document.querySelector('[data-testid=photo-preview-heic]');
+      const block = document.querySelector('.media-block');
+      return {
+        format: card?.getAttribute('data-format') || '',
+        heicClass: !!card && card.classList.contains('media-preview--heic'),
+        imgs: card ? card.querySelectorAll('img').length : -1,
+        blockImgs: block ? block.querySelectorAll('img').length : -1,
+        innerText: inner?.innerText || '',
+        previewText: card?.innerText || '',
+        blockText: block?.innerText || '',
+        meta: document.querySelector('[data-testid=photo-meta]')?.textContent || '',
+        hidden: card ? card.getBoundingClientRect().height <= 0 : true,
+      };
+    });
+    assertEq(preview.format, 'heic', 'HEIC preview data-format');
+    assert(preview.heicClass, 'HEIC preview uses the parchment card .media-preview--heic');
+    assertEq(preview.imgs, 0, 'HEIC preview: no <img> element (no broken image)');
+    assertEq(preview.blockImgs, 0, 'HEIC composer block: no <img> element');
+    assert(!preview.hidden, 'HEIC preview card is visible');
+    assert(/HEIC photo/.test(preview.innerText), `HEIC preview title: ${preview.innerText}`);
+    assert(/Will be converted to JPEG when saved/.test(preview.innerText), `HEIC preview subtext: ${preview.innerText}`);
+    assert(!/Preview of the photo to add/i.test(preview.blockText), 'HEIC preview: no alt text displayed');
+    assert(!/Preview of the photo to add/i.test(preview.previewText), 'HEIC preview: no alt text in the card');
+    assert(/^Original HEIC photo · .+ · converted to JPEG when saved$/.test(preview.meta), `unexpected HEIC meta: ${preview.meta}`);
+    await shot(pageA, '07d-composer-heic');
+
+    // Save: the real server converts the HEIC bytes to JPEG on upload.
+    await pageA.fill('[data-testid=composer-caption]', heicCaption);
+    const postPromise = pageA.waitForResponse(
+      (r) => r.request().method() === 'POST' && /\/api\/capsule\/[^/]+\/entries$/.test(new URL(r.url()).pathname),
+    );
+    await submitComposer(pageA);
+    const postResp = await postPromise;
+    assertEq(postResp.status(), 201, 'real POST HEIC photo -> 201');
+    const created = await postResp.json();
+    assertEq(created.kind, 'photo', 'created HEIC entry kind photo');
+    assertEq(created.mediaMime, 'image/jpeg', 'real HEIC photo converted to image/jpeg');
+    assertEq(created.text, heicCaption, 'HEIC photo caption');
+    assertEq(created.mediaUrl, `/api/capsule/${token}/media/${created.id}`, 'real mediaUrl of the HEIC photo');
+    const heicId = created.id;
+    const heicCardSel = `[data-testid=entry-card][data-entry-id="${heicId}"]`;
+
+    // Displayed photo on Camille's side: a real decoded JPEG, never the fallback nor the alt text.
+    await pageA.waitForSelector(`${heicCardSel} [data-testid=entry-photo]`, { timeout: 20000 });
+    await pageA.waitForFunction(
+      (sel) => {
+        const img = document.querySelector(`${sel} [data-testid=entry-photo]`);
+        return !!img && img.complete && img.naturalWidth > 0;
+      },
+      heicCardSel,
+      { timeout: 15000 },
+    );
+    const shown = await pageA.evaluate((sel) => {
+      const card = document.querySelector(sel);
+      const img = card.querySelector('[data-testid=entry-photo]');
+      return {
+        w: img.naturalWidth,
+        h: img.naturalHeight,
+        alt: img.getAttribute('alt') || '',
+        placeholder: !!card.querySelector('[data-testid=photo-unavailable]'),
+        text: card.innerText,
+        html: card.innerHTML,
+        caption: card.querySelector('.entry__caption')?.textContent || '',
+      };
+    }, heicCardSel);
+    assert(shown.w > 0 && shown.h > 0, `HEIC photo decoded in the timeline: ${shown.w}×${shown.h}`);
+    assert(!shown.placeholder, 'no "Photo unavailable" placeholder for the converted photo');
+    assertEq(shown.alt, `Photo: ${heicCaption}`, 'alt text of the displayed photo');
+    assertEq(shown.caption, heicCaption, 'caption displayed under the converted photo');
+    assert(!/Photo unavailable/i.test(shown.text), 'timeline shows the photo, not the fallback');
+    assert(!/Photo deposited in the capsule/i.test(shown.text), 'timeline does not show the alt text');
+    await pageA.locator(heicCardSel).scrollIntoViewIfNeeded();
+    await shot(pageA, '07e-heic-photo');
+
+    // Real media: JPEG bytes (SOI magic), served as image/jpeg; the HEIC MIME is gone from the API.
+    const mediaRes = await ctxA.request.get(`${base}${created.mediaUrl}`);
+    assertEq(mediaRes.status(), 200, 'converted HEIC media served to the owner');
+    assert((mediaRes.headers()['content-type'] || '').startsWith('image/jpeg'), `converted HEIC content-type: ${mediaRes.headers()['content-type']}`);
+    const mediaBytes = await mediaRes.body();
+    assert(mediaBytes.length > 1000, `converted JPEG too small: ${mediaBytes.length}`);
+    assertEq([mediaBytes[0], mediaBytes[1], mediaBytes[2]], [0xff, 0xd8, 0xff], 'converted media starts with JPEG SOI');
+    const tlAfter = await apiJson(ctxA, `/api/capsule/${token}/timeline`);
+    assertEq(tlAfter.entries.length, 6, '6 entries after the HEIC upload (5 + 1 temporary HEIC photo)');
+    const heicApi = tlAfter.entries.find((e) => e.id === heicId);
+    assert(heicApi && heicApi.kind === 'photo' && !heicApi.redacted, 'HEIC photo entry present in the real timeline');
+    assertEq(heicApi.mediaMime, 'image/jpeg', 'real API mediaMime image/jpeg for the HEIC photo');
+    assertEq(heicApi.author.name, 'Camille', 'HEIC photo author');
+    assert(!JSON.stringify(heicApi).includes('image/heic') && !JSON.stringify(heicApi).includes('image/heif'), 'no HEIC mime left in the real API entry');
+    artifactSummary.heicPhoto = {
+      id: heicId,
+      fixtureBytes: fixtureBytes.length,
+      mediaBytes: mediaBytes.length,
+      displayed: `${shown.w}×${shown.h}`,
+    };
+
+    // Other profile (Mateo): only the photo redaction variant, no content/media/URL leak.
+    await sleep(1300);
+    await focusPoll(pageB);
+    await pageB.waitForFunction(
+      () => document.querySelectorAll('[data-testid=entry-card][data-redacted="true"] [data-testid=redacted-content]').length === 4,
+      null,
+      { timeout: 15000 },
+    );
+    const tlB = await apiJson(ctxB, `/api/capsule/${token}/timeline`);
+    assertEq(tlB.entries.length, 6, '6 entries for Mateo after the HEIC upload');
+    const heicRedacted = tlB.entries.find((e) => e.id === heicId);
+    assert(heicRedacted && heicRedacted.redacted === true && heicRedacted.kind === 'photo', 'Mateo sees the HEIC entry as a redacted photo');
+    assertEq(Object.keys(heicRedacted).sort(), ['author', 'createdAt', 'id', 'kind', 'redacted', 'timezone'], 'strict keys of the redacted HEIC entry');
+    assert(!JSON.stringify(heicRedacted).includes(heicCaption), 'no caption leak in the redacted HEIC entry');
+    assert(!('mediaUrl' in heicRedacted) && !('mediaMime' in heicRedacted) && !('text' in heicRedacted), 'no media/text field in the redacted HEIC entry');
+    const stolenHeic = await ctxB.request.get(`${base}${created.mediaUrl}`);
+    assertEq(stolenHeic.status(), 404, 'converted HEIC media refused (404) to Mateo');
+    const mateoCards = await inspectRedactedCards(pageB);
+    assertRedactedVariantCards(mateoCards, ['text', 'photo', 'photo', 'photo'], 'Content sealed until the capsule opens.', 'Mateo timeline');
+    const mateoHeic = await pageB.evaluate((sel) => {
+      const card = document.querySelector(sel);
+      const body = card ? card.querySelector('[data-testid=redacted-content]') : null;
+      const root = body ? body.querySelector('.redacted') : null;
+      const timeline = document.querySelector('[data-testid=timeline]');
+      return {
+        exists: !!card,
+        redactedAttr: card?.getAttribute('data-redacted') || '',
+        kind: card?.getAttribute('data-kind') || '',
+        variantClass: root ? root.className : '',
+        shapes: root
+          ? {
+              text: !!root.querySelector('.redacted-text__lines'),
+              photo: !!root.querySelector('.redacted-photo__frame'),
+              audio: !!root.querySelector('.redacted-audio__wave'),
+            }
+          : null,
+        label: root?.querySelector('.redacted-photo__label')?.textContent || '',
+        media: card ? card.querySelectorAll('img, audio, video, source, iframe, object, embed, canvas, picture, [src], [href]').length : -1,
+        text: card?.innerText || '',
+        html: timeline?.innerHTML || '',
+      };
+    }, `[data-testid=entry-card][data-entry-id="${heicId}"]`);
+    assert(mateoHeic.exists, 'redacted HEIC card present in Mateo\'s timeline');
+    assertEq(mateoHeic.redactedAttr, 'true', 'HEIC card redacted for Mateo');
+    assertEq(mateoHeic.kind, 'photo', 'HEIC redacted card data-kind photo');
+    assert(/redacted--photo/.test(mateoHeic.variantClass), `HEIC redacted variant class: ${mateoHeic.variantClass}`);
+    assertEq(mateoHeic.shapes, { text: false, photo: true, audio: false }, 'HEIC redacted card: photo shape only');
+    assertEq(mateoHeic.label, 'Sealed photo', 'HEIC redacted card label');
+    assertEq(mateoHeic.media, 0, 'HEIC redacted card: zero media/URL node');
+    assert(!mateoHeic.text.includes(heicCaption) && !mateoHeic.html.includes(heicCaption), 'Mateo: no HEIC caption leak');
+    assert(!mateoHeic.text.includes('Photo unavailable'), 'Mateo: no fallback text in the redacted card');
+    await pageB.locator(`[data-testid=entry-card][data-entry-id="${heicId}"]`).scrollIntoViewIfNeeded();
+    await shot(pageB, '07f-mateo-heic-redacted', { fullPage: false });
+
+    // Delete the HEIC photo through the UI: downstream counts unchanged (5 entries, 3 media).
+    await pageA.locator(`${heicCardSel} [data-testid=entry-delete]`).click();
+    await pageA.waitForSelector('[data-testid=confirm-dialog]');
+    await pageA.click('[data-testid=confirm-dialog] [data-action=confirm]');
+    await pageA.waitForSelector('[data-testid=confirm-dialog]', { state: 'detached' });
+    await pageA.locator(heicCardSel).waitFor({ state: 'detached', timeout: 10000 });
+    const finalA = await apiJson(ctxA, `/api/capsule/${token}/timeline`);
+    assertEq(finalA.entries.length, 5, '5 entries after deleting the HEIC photo');
+    assert(!finalA.entries.some((e) => e.id === heicId), 'HEIC photo removed from the real API timeline');
+    const goneMedia = await ctxA.request.get(`${base}${created.mediaUrl}`);
+    assertEq(goneMedia.status(), 404, 'converted HEIC media gone after deletion');
+    await sleep(1300);
+    await focusPoll(pageB);
+    await pageB.waitForFunction(
+      () => document.querySelectorAll('[data-testid=entry-card][data-redacted="true"] [data-testid=redacted-content]').length === 3,
+      null,
+      { timeout: 15000 },
+    );
+    const mateoGone = await pageB.evaluate(
+      (id) => ({
+        card: !!document.querySelector(`[data-testid=entry-card][data-entry-id="${id}"]`),
+        leak: (document.querySelector('[data-testid=timeline]')?.innerHTML || '').includes('HEIC photo converted by the real server.'),
+      }),
+      heicId,
+    );
+    assert(!mateoGone.card && !mateoGone.leak, 'Mateo: redacted HEIC card removed after deletion');
+    const layout = await layoutAudit(pageA);
+    assert(layout.overflow <= 1, `horizontal overflow of ${layout.overflow}px after the HEIC photo`);
+    return `HEIC ${fixtureBytes.length} B -> JPEG ${mediaBytes.length} B (${shown.w}×${shown.h}), API mediaMime image/jpeg, no img/alt in the HEIC preview, Mateo sees only the photo redaction (4 redacted cards -> 3 after deletion), 5 entries / 3 media unchanged`;
   });
 
   let camilleTextId = '';

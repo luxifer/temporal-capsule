@@ -41,7 +41,7 @@ The same image `ghcr.io/luxifer/temporal-capsule:latest` (linux/amd64) serves tw
 
 - **Single binary** `capsule` (Go 1.27, `CGO_ENABLED=0`), Vite frontend embedded with `go:embed` (`web/dist/index.html` for collection, `web/dist/archive.html` for the viewer).
 - **PocketBase** (SQLite) for profiles, sessions, entries, tokens and the sealing state; media stored on disk in `DATA_DIR`.
-- **Data folder** (`DATA_DIR`, `/data` in Docker): `data.db` (PocketBase SQLite database), `media/` (original media), `archive/` (sealed ZIP), `backups/` (encrypted backups).
+- **Data folder** (`DATA_DIR`, `/data` in Docker): `data.db` (PocketBase SQLite database), `media/` (stored media: photos in JPEG — HEIC/HEIF uploads are converted server-side to JPEG and legacy HEIC/HEIF entries are normalised at collection startup — and original audio), `archive/` (sealed ZIP), `backups/` (encrypted backups).
 - **Tokens** (all generated with `crypto/rand`, ≥ 32 bytes, base64url without padding, i.e. ≥ 43 characters):
   - `capsuleToken`: collection path `/c/<token>/` and API prefix `/api/capsule/<token>/…`; logged at startup.
   - `recoveryToken`: personal recovery link `/recover/<token>` (shown only once, **hashed** in the database, reusable before and after sealing).
@@ -52,7 +52,7 @@ The same image `ghcr.io/luxifer/temporal-capsule:latest` (linux/amd64) serves tw
 - **Visual redaction distinct per type** (client-side, from the sole `kind` returned by the API, with no content or medium loaded): a memory from the other profile of kind **text** is displayed as struck-through text lines; a **photo** as a photo frame whose image is masked; an **audio** as a struck-through / masked sound wave, with no duration shown. Each redacted card keeps the author's name, the local date/time + timezone and the type. The same per-type rendering applies in the collection timeline (before and after sealing) and in the archive viewer before `OPEN_AT`.
 - **Two-step confirmation**: each profile toggles `ready`; when both are ready, `POST …/seal` locks the capsule and generates the archive atomically (mutex, temporary file, `rename`). `seal` is idempotent. After sealing, any creation/modification/deletion/registration returns `409 sealed` (or `capsule_full`).
 - **Anti-indexing**: `robots.txt` (`Disallow: /`), meta tag `noindex, nofollow, noarchive` and header `X-Robots-Tag: noindex, nofollow, noarchive` on **every** response in both modes.
-- **Archive**: `robots.txt`, `_headers`, `README.txt` (in English), then `<openingToken>/index.html`, `assets/…`, `data.js` (`window.__CAPSULE_ARCHIVE__`) and `media/…` (photos normalised where possible, audio converted to MP3 if ffmpeg succeeds, otherwise originals). 100% relative paths, no capsule/download/session token in the archive.
+- **Archive**: `robots.txt`, `_headers`, `README.txt` (in English), then `<openingToken>/index.html`, `assets/…`, `data.js` (`window.__CAPSULE_ARCHIVE__`) and `media/…` (photos in JPEG: HEIC/HEIF are already converted at upload and legacy entries at startup; at sealing, PNG/WebP photos are normalised to JPEG when ffmpeg succeeds, otherwise the stored JPEG/PNG/WebP is copied; audio converted to MP3 if ffmpeg succeeds, otherwise originals). 100% relative paths, no capsule/download/session token in the archive.
 - **No WebSocket**: the collection page polls the API every ~4 s while visible.
 
 ---
@@ -185,7 +185,7 @@ For the archive, same principle with `ouverture.temporal-capsule.luxifer.fr` →
 1. **Registration**: open the capsule link. Registration screen: name (1 to 40 characters) and timezone (detected, editable — `Europe/Paris`, `America/Mexico_City`, `UTC`…). If the capsule is full (2 profiles) and there is no session, a screen explains how to use the recovery link.
 2. **Recovery link**: shown **only once** after registration. Copy it and keep it safe (password manager) and tick the checkbox before continuing. It lets you regain access on another device or after clearing cookies: `/recover/<token>` → redirect to `/c/<token>/`.
 3. **Timeline**: your own memories are complete (text, photo, audio, caption, author's local date/time + timezone) and can be edited/deleted before sealing. The other person's appear **redacted**, with a rendering **different according to their type**: **text** → struck-through text lines; **photo** → photo frame with a masked image; **audio** → struck-through / masked sound wave, with no duration shown. Each redacted card shows the name, the local date/time + timezone and the type, and **no content or medium is loaded** (the API only returns `id`, `kind`, `createdAt`, `timezone`, `author`, `redacted: true`).
-4. **Compose a memory**: *Text* (body required, ≤ 5000 characters), *Photo* (compressed in the browser to JPEG ~0.82, max 2048 px; accepted formats JPEG/PNG/WebP/HEIC/HEIF, ≤ 25 MB; **caption optional** ≤ 1000 characters), *Audio* (recorded with `MediaRecorder`, 5 minutes maximum, ≤ 30 MB; **caption optional** ≤ 1000 characters). Offline, drafts are stored in IndexedDB ("pending sync") and sent automatically when the network returns or on focus. The "Ready to seal" button stays disabled while unsynchronised drafts remain.
+4. **Compose a memory**: *Text* (body required, ≤ 5000 characters), *Photo* (compressed in the browser to JPEG ~0.82, max 2048 px; accepted formats JPEG/PNG/WebP/HEIC/HEIF, ≤ 25 MB — HEIC/HEIF uploads are converted server-side to JPEG, max 2048 px: the API response, the timeline and `GET /media/<id>` always expose stored photos as `image/jpeg`; if conversion fails: 422 `photo_conversion_failed`; **caption optional** ≤ 1000 characters), *Audio* (recorded with `MediaRecorder`, 5 minutes maximum, ≤ 30 MB; **caption optional** ≤ 1000 characters). Offline, drafts are stored in IndexedDB ("pending sync") and sent automatically when the network returns or on focus. The "Ready to seal" button stays disabled while unsynchronised drafts remain.
 5. **Two-step confirmation**: each profile turns on "Ready to seal" (toggle). The page shows "Waiting for <partner>" then "<partner> is ready". When both are ready, the final **"Seal the capsule"** button unlocks for both.
 6. **Sealing**: the final click calls `POST /api/capsule/<token>/seal`. The letter → envelope → wax seal animation "to open in december 2027" is played (~3–4 s, `prefers-reduced-motion` respected), then the sealed page is displayed: ZIP download, link to copy, SHA-256, opening token and URL, countdown. The capsule is now locked: no more modifications or registration.
 7. **After sealing**:
@@ -208,7 +208,7 @@ If `BACKUP_PASSWORD` is set (non-empty):
 
 - A backup is generated **at startup** then **every 24 h**, and on demand through the API. The **last 7** are kept. Each backup logs `Encrypted backup created: backups/backup-YYYYMMDD-HHMMSS.zip (<n> bytes)`.
 - File: `DATA_DIR/backups/backup-YYYYMMDD-HHMMSS.zip`.
-- Format: **AES-256 encrypted ZIP (WinZip AE-2)**, readable by **7-Zip** (`7zz`/`7z`). Contents: `manifest.json`, `data.db` (consistent snapshot of the SQLite database), `media/*` (original media). Already sealed archives (`archive/`) and backups (`backups/`) are not included.
+- Format: **AES-256 encrypted ZIP (WinZip AE-2)**, readable by **7-Zip** (`7zz`/`7z`). Contents: `manifest.json`, `data.db` (consistent snapshot of the SQLite database), `media/*` (stored media: photos in JPEG, original audio). Already sealed archives (`archive/`) and backups (`backups/`) are not included.
 - The password is never logged. Without a password, `POST /backups` returns `503 backup_not_configured`. Losing the password makes the backups unrecoverable.
 - API (authenticated by session cookie, any profile):
   - `POST /api/capsule/<token>/backups` (empty JSON `{}`) → `{"filename","sizeBytes","createdAt"}`; immediately generates a backup.
@@ -243,7 +243,7 @@ curl -sS -b jar.txt -o backup.zip \
    ```bash
    # data.db is the PocketBase SQLite database, at the root of DATA_DIR
    cp restore/data.db /mnt/tank/apps/temporal-capsule/data/data.db
-   # media/ holds the original media (.bin files named after the entry id)
+   # media/ holds the stored media (.bin files named after the entry id; photos in JPEG)
    rm -rf /mnt/tank/apps/temporal-capsule/data/media
    cp -a restore/media /mnt/tank/apps/temporal-capsule/data/media
    chown -R 0:0 /mnt/tank/apps/temporal-capsule/data   # optional (the container runs as root)
@@ -305,7 +305,7 @@ README.txt              # opening URL, token, date, SHA-256, instructions
   index.html            # viewer (copy of archive.html)
   assets/…              # hashed JS/CSS
   data.js               # window.__CAPSULE_ARCHIVE__ = { … } (all content in clear text)
-  media/…               # photos and audio
+  media/…               # photos (JPEG) and audio
 ```
 
 1. Unzip the ZIP into a working folder: `mkdir opening && cd opening && unzip ../capsule-december-2027.zip`.
@@ -355,7 +355,7 @@ bash scripts/e2e-api.sh
 BINARY=./capsule bash scripts/e2e-api.sh
 ```
 
-- `scripts/e2e-api.sh`: starts collection mode (Docker image or binary) on a temporary folder, generates the test media with ffmpeg (JPEG, PNG, WAV), then checks: `/healthz`, the `Capsule ready` log line, robots and headers, redirects and embedded frontend, registration of two profiles with cookies, third profile refused, recovery link (reusable, `Secure` behind `X-Forwarded-Proto: https`), text/photo/audio creation, **strict redaction** (exact keys, no secret or medium of the other profile), media access, PUT/DELETE, limits (5001 characters, caption 1001, **optional caption** for photo and audio: photo without caption accepted 201, PUT adding then clearing the caption accepted, audio without caption accepted 201 then deleted, invalid MIME/duration/type/timezone), encrypted backup (warning if not configured), double `ready` + idempotent `seal`, lock after sealing, ZIP download (headers, size, SHA-256), ZIP and `data.js` structure (sort order, authors, relative media, no session token), restart (same link, sessions and sealed logs), then `serve-archive` without `/data` (`Archive served` log line, URL, 404s, headers, `data.js`, Range 206 on audio). It cleans up containers, processes and the temporary folder (`E2E_KEEP=1` to keep them).
+- `scripts/e2e-api.sh`: starts collection mode (Docker image or binary) on a temporary folder, uses test media generated with ffmpeg (JPEG, PNG, WAV) plus synthetic HEIC/HEIF fixtures (`scripts/e2e/fixtures/photo.heic`, `photo.heif`, 240x180, no user content) and a corrupted HEIC, then checks: `/healthz`, the `Capsule ready` log line, robots and headers, redirects and embedded frontend, registration of two profiles with cookies, third profile refused, recovery link (reusable, `Secure` behind `X-Forwarded-Proto: https`), text/photo/audio creation, **strict redaction** (exact keys, no secret or medium of the other profile), media access, PUT/DELETE, limits (5001 characters, caption 1001, **optional caption** for photo and audio: photo without caption accepted 201, PUT adding then clearing the caption accepted, audio without caption accepted 201 then deleted, **HEIC/HEIF converted to JPEG** on POST and on PUT replacement — `mediaMime=image/jpeg`, timeline and `GET media` served as `image/jpeg` starting with `FF D8 FF`, test entries deleted 204 — corrupted HEIC refused 422 `photo_conversion_failed` with its exact message, invalid MIME/duration/type/timezone), encrypted backup (warning if not configured), double `ready` + idempotent `seal`, lock after sealing, ZIP download (headers, size, SHA-256), ZIP and `data.js` structure (sort order, authors, relative media, no session token), restart (same link, sessions and sealed logs), then `serve-archive` without `/data` (`Archive served` log line, URL, 404s, headers, `data.js`, Range 206 on audio). It cleans up containers, processes and the temporary folder (`E2E_KEEP=1` to keep them).
 - `scripts/smoke-docker.sh`: builds the image (unless `SKIP_BUILD=1`), checks the image configuration (entrypoint, `DATA_DIR`, `PORT`, volume, healthcheck, platform, user), starts collection mode with a temporary volume, checks `/healthz`, the logs, ffmpeg/ffprobe/ca-certificates/tzdata, the healthcheck command, the contents of `/data`, restarts and checks that the logs show the same link again.
 - On Windows, Docker is not in the PATH: both scripts detect Git Bash and relaunch themselves in WSL Ubuntu. dockerd must be running:
   ```bash
@@ -392,10 +392,11 @@ The image sets `DATA_DIR=/data` and `PORT=8090`; no other setting is required.
 - **Anti-indexing**: `robots.txt`, meta `noindex, nofollow, noarchive`, header `X-Robots-Tag` on every response; `_headers` provided for static hosts. This deters search engines but does not protect a leaked link.
 - **Cookies and sessions**: `capsule_session` opaque, `HttpOnly`, `SameSite=Lax`, `Path=/`, 1 year, `Secure` behind HTTPS (depends on an https `PUBLIC_URL` or on `X-Forwarded-Proto: https`). Sessions and recovery tokens hashed in the database; constant-time comparisons.
 - **Two-step confirmation**: `seal` requires two profiles and both `ready`; mutex lock + atomic write (temp + rename). If the export fails: 500 `seal_failed`, capsule not sealed. After success, any write returns 409.
-- **Input limits**: text ≤ 5000 characters (required and non-empty after trim for `text` only); caption ≤ 1000 characters, **optional and possibly empty for `photo` as well as for `audio`** (only the text of a `text` memory is required); photo ≤ 25 MB (JPEG/PNG/WebP/HEIC/HEIF), audio ≤ 30 MB and ≤ 300,000 ms (WebM/OGG/MP4/MPEG/WAV/M4A). The reverse proxy must allow ~35 MB bodies. Media are served only to their owner (`Cache-Control: private, no-store`).
+- **Input limits**: text ≤ 5000 characters (required and non-empty after trim for `text` only); caption ≤ 1000 characters, **optional and possibly empty for `photo` as well as for `audio`** (only the text of a `text` memory is required); photo ≤ 25 MB (JPEG/PNG/WebP/HEIC/HEIF — stored and served as JPEG, see next bullet), audio ≤ 30 MB and ≤ 300,000 ms (WebM/OGG/MP4/MPEG/WAV/M4A). The reverse proxy must allow ~35 MB bodies. Media are served only to their owner (`Cache-Control: private, no-store`).
+- **HEIC/HEIF photos**: always accepted at upload (`image/heic`, `image/heif`, POST and PUT replacement with a new media) but converted server-side to JPEG (max side 2048 px) via ffmpeg before storage. The POST/PUT response `mediaMime`, the timeline and `GET /api/capsule/<token>/media/<id>` (`Content-Type: image/jpeg`) expose the converted JPEG; the sealed archive contains that JPEG. If conversion fails (ffmpeg unavailable or unreadable HEIC/HEIF, even with a valid `ftyp heic` header): 422 `photo_conversion_failed` — `The HEIC/HEIF photo could not be converted to JPEG.`; no entry is created on POST and the existing entry/media stays intact on PUT. **Legacy entries** stored as HEIC/HEIF by older versions are normalised to JPEG at collection startup (file replaced, `media_mime` → `image/jpeg`, `updated_at` unchanged, also when the capsule is sealed); the logs show `Converted legacy HEIC photo <id> to JPEG (<n> bytes)` on success or `Legacy HEIC photo <id> conversion failed: <err>` on failure (entry left intact).
 - **Containers**: collection runs as root with `no-new-privileges` (TrueNAS bind mount compatibility); archive is read-only, `tmpfs` for `/tmp`, `cap_drop: ALL`, no `/data`. `/healthz` healthcheck. No privileged port.
 - **At most two profiles**, one profile per browser/session (concurrent registrations serialised, never more than 2 profiles).
-- **Availability**: sealing and backups require ffmpeg/ffprobe (included in the image); without them, media are archived as-is. The service depends on no CDN and no WebSocket; the service worker never caches API responses.
+- **Availability**: sealing, backups and HEIC/HEIF → JPEG conversion require ffmpeg/ffprobe (included in the image); without them, media are archived as-is and HEIC/HEIF uploads are refused with 422 `photo_conversion_failed`. The service depends on no CDN and no WebSocket; the service worker never caches API responses.
 
 ---
 
@@ -411,6 +412,7 @@ docker-compose.archive.yml  archive deployment (ZIP mounted :ro, no /data, read-
 scripts/smoke-docker.sh     image smoke test (build, config, collection, /healthz, logs, restart)
 scripts/e2e-api.sh          API + archive E2E harness (collection → sealing → ZIP → serve-archive)
 scripts/e2e/*.py            Python helpers for the harness (JSON extraction, strict redaction, ZIP structure, HTML refs)
+scripts/e2e/fixtures/       synthetic HEIC/HEIF fixtures (240x180, no user content) for the harness
 CONTRACT.md                 integration contract v1 (backend/frontend reference)
 main.go, go.mod, go.sum     Go backend (capsule binary)
 internal/**                 backend: API, PocketBase, archive, backups, media, configuration

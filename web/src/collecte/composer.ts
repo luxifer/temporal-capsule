@@ -28,6 +28,16 @@ import {
 export const MAX_TEXT = 5000;
 export const MAX_CAPTION = 1000;
 
+/** Discreet parchment placeholder shown instead of an <img> that cannot be decoded. */
+function previewUnavailable(testId: string): HTMLElement {
+  return el(
+    'div',
+    { class: 'media-unavailable', 'data-testid': testId },
+    el('span', { class: 'icon-wrap', 'aria-hidden': 'true', html: icon('photo') }),
+    el('span', null, 'Preview unavailable'),
+  );
+}
+
 export interface ComposerResult {
   ok: boolean;
   message?: string;
@@ -561,19 +571,53 @@ export class Composer {
     }
 
     if (this.photo) {
-      const preview = el(
-        'figure',
-        { class: 'media-preview' },
-        el('img', {
+      const isHeic =
+        !this.photo.compressed || this.photo.mime === 'image/heic' || this.photo.mime === 'image/heif';
+      let preview: HTMLElement;
+      if (isHeic) {
+        // Browsers cannot decode HEIC/HEIF: no <img> (no broken image, no alt text),
+        // a dedicated parchment card announcing the server-side conversion instead.
+        preview = el(
+          'figure',
+          {
+            class: 'media-preview media-preview--heic',
+            'data-testid': 'photo-preview',
+            'data-format': this.photo.mime === 'image/heif' ? 'heif' : 'heic',
+          },
+          el(
+            'div',
+            { class: 'heic-preview', 'data-testid': 'photo-preview-heic' },
+            el('span', { class: 'heic-preview__icon', 'aria-hidden': 'true', html: icon('photo') }),
+            el(
+              'div',
+              { class: 'heic-preview__text' },
+              el('p', { class: 'heic-preview__title' }, 'HEIC photo'),
+              el('p', { class: 'heic-preview__sub' }, 'Will be converted to JPEG when saved'),
+            ),
+          ),
+        );
+      } else {
+        const figure = el('figure', { class: 'media-preview' });
+        const img = el('img', {
           class: 'media-preview__img',
-          src: this.photo.url,
           alt: 'Preview of the photo to add',
           'data-testid': 'photo-preview',
-        }),
-      );
+        });
+        img.addEventListener(
+          'error',
+          () => {
+            figure.classList.add('media-preview--unavailable');
+            img.replaceWith(previewUnavailable('photo-preview-unavailable'));
+          },
+          { once: true },
+        );
+        img.src = this.photo.url;
+        figure.appendChild(img);
+        preview = figure;
+      }
       const meta = this.photo.compressed
         ? `${this.photo.width} × ${this.photo.height} px · ${formatBytes(this.photo.blob.size)} · Compressed JPEG`
-        : `Original HEIC format (uncompressed) · ${formatBytes(this.photo.blob.size)}`;
+        : `Original HEIC photo · ${formatBytes(this.photo.blob.size)} · converted to JPEG when saved`;
       media.appendChild(preview);
       media.appendChild(
         el(
@@ -595,18 +639,23 @@ export class Composer {
     } else if (this.mode === 'edit' && this.editing) {
       const existingUrl = this.cb.getExistingMediaUrl(this.editing);
       if (existingUrl) {
-        media.appendChild(
-          el(
-            'figure',
-            { class: 'media-preview media-preview--existing' },
-            el('img', {
-              class: 'media-preview__img',
-              src: existingUrl,
-              alt: 'Current photo',
-              'data-testid': 'photo-existing',
-            }),
-          ),
+        const figure = el('figure', { class: 'media-preview media-preview--existing' });
+        const img = el('img', {
+          class: 'media-preview__img',
+          alt: 'Current photo',
+          'data-testid': 'photo-existing',
+        });
+        img.addEventListener(
+          'error',
+          () => {
+            figure.classList.add('media-preview--unavailable');
+            img.replaceWith(previewUnavailable('photo-existing-unavailable'));
+          },
+          { once: true },
         );
+        img.src = existingUrl;
+        figure.appendChild(img);
+        media.appendChild(figure);
       }
       media.appendChild(
         el(
@@ -633,7 +682,7 @@ export class Composer {
         el(
           'p',
           { class: 'field__hint' },
-          'The photo is compressed on your device (max 2048 px, JPEG) before sending. Accepted formats: JPEG, PNG, WebP, HEIC.',
+          'The photo is compressed on your device (max 2048 px, JPEG) before sending. HEIC/HEIF photos are converted to JPEG by the server. Accepted formats: JPEG, PNG, WebP, HEIC, HEIF.',
         ),
       );
     }

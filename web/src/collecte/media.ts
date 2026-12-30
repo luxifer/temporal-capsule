@@ -96,7 +96,8 @@ function canvasToJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob>
 /**
  * Compresses a photo on the device: max dimension 2048 px, JPEG re-encoding
  * at quality ~0.82. HEIC/HEIF images that the browser cannot decode are
- * sent as they are if their size allows it (the backend accepts them).
+ * sent as they are (with an explicit image/heic or image/heif MIME type):
+ * the backend converts them to JPEG on upload.
  */
 export async function preparePhoto(file: File): Promise<PreparedPhoto> {
   if (!file || file.size === 0) {
@@ -117,10 +118,12 @@ export async function preparePhoto(file: File): Promise<PreparedPhoto> {
     decoded = await decodeImage(file);
   } catch {
     if (looksHeic) {
-      // HEIC not decodable here (Chrome in particular): send the original.
+      // HEIC not decodable here (Chrome in particular): send the original bytes
+      // with an explicit HEIC/HEIF MIME type (the server converts them to JPEG).
       const mime = declared === 'image/heif' || ext === 'heif' ? 'image/heif' : 'image/heic';
+      const blob = (file.type || '').toLowerCase() === mime ? file : new Blob([file], { type: mime });
       return {
-        blob: file,
+        blob,
         mime,
         width: 0,
         height: 0,

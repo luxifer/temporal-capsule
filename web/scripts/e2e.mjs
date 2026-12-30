@@ -464,6 +464,142 @@ async function main() {
     return `${meta} - displayed ${nat.w}×${nat.h}`;
   });
 
+  // Media URL of the temporary HEIC entry (deleted at the end of its step): it is
+  // excluded from the later "only Camille's photo media are loaded" check.
+  let heicTempMediaUrl = '';
+
+  await step('Photo HEIC/HEIF (profile 1): dedicated parchment preview (no broken image, no alt), POST sent as image/heic, clean timeline fallback, then deleted', async () => {
+    const heicPath = join(HERE, 'fixtures', 'synthetic.heic');
+    const heifPath = join(HERE, 'fixtures', 'synthetic.heif');
+    assert(existsSync(heicPath), `missing HEIC fixture: ${heicPath}`);
+    assert(existsSync(heifPath), `missing HEIF fixture: ${heifPath}`);
+    const beforeCount = (await timelineJson(ctxA)).entries.length;
+
+    await openComposer(pageA);
+    await pageA.click('[data-testid=tab-photo]');
+    const hint = (await pageA.textContent('.media-block .field__hint')) || '';
+    assert(/HEIC\/HEIF photos are converted to JPEG by the server/.test(hint), `unexpected photo hint: ${hint}`);
+    assert(/Accepted formats: JPEG, PNG, WebP, HEIC, HEIF/.test(hint), `unexpected accepted formats: ${hint}`);
+
+    // 1) HEIF selection: same dedicated card, no <img> at all.
+    await pageA.setInputFiles('[data-testid=photo-input]', heifPath);
+    await pageA.waitForSelector('[data-testid=photo-preview-heic]', { timeout: 15000 });
+    const heifState = await pageA.evaluate(() => {
+      const card = document.querySelector('[data-testid=photo-preview]');
+      return {
+        format: card?.getAttribute('data-format') || '',
+        imgs: card ? card.querySelectorAll('img').length : -1,
+        text: card?.innerText || '',
+        meta: document.querySelector('[data-testid=photo-meta]')?.textContent || '',
+      };
+    });
+    assertEq(heifState.format, 'heif', 'HEIF preview data-format');
+    assertEq(heifState.imgs, 0, 'HEIF preview: no <img> element');
+    assert(/HEIC photo/.test(heifState.text) && /Will be converted to JPEG when saved/.test(heifState.text), `unexpected HEIF preview text: ${heifState.text}`);
+    assert(/^Original HEIC photo · .+ · converted to JPEG when saved$/.test(heifState.meta), `unexpected HEIF meta: ${heifState.meta}`);
+    await pageA.click('[data-action=remove-photo]');
+    await pageA.waitForSelector('[data-testid=photo-input]', { timeout: 10000 });
+
+    // 2) HEIC selection: dedicated parchment preview card (no broken img / no alt text).
+    await pageA.setInputFiles('[data-testid=photo-input]', heicPath);
+    await pageA.waitForSelector('[data-testid=photo-preview-heic]', { timeout: 15000 });
+    const heic = await pageA.evaluate(() => {
+      const card = document.querySelector('[data-testid=photo-preview]');
+      const inner = document.querySelector('[data-testid=photo-preview-heic]');
+      const mediaBlock = document.querySelector('.media-block');
+      const img = card ? card.querySelector('img') : null;
+      return {
+        format: card?.getAttribute('data-format') || '',
+        heicClass: !!card && card.classList.contains('media-preview--heic'),
+        imgs: card ? card.querySelectorAll('img').length : -1,
+        brokenImgs: img ? (!img.complete || img.naturalWidth === 0 ? 1 : 0) : 0,
+        innerText: inner?.innerText || '',
+        meta: document.querySelector('[data-testid=photo-meta]')?.textContent || '',
+        previewText: card?.innerText || '',
+        blockText: mediaBlock?.innerText || '',
+        blockImgs: mediaBlock ? mediaBlock.querySelectorAll('img').length : -1,
+        hasPhotoPreviewAttr: !!document.querySelector('[data-testid=photo-preview]'),
+        hidden: card ? card.getBoundingClientRect().height <= 0 : true,
+        bg: card ? getComputedStyle(card).backgroundImage : '',
+        color: card ? getComputedStyle(card).color : '',
+      };
+    });
+    assertEq(heic.format, 'heic', 'HEIC preview data-format');
+    assert(heic.heicClass, 'HEIC preview uses the parchment card .media-preview--heic');
+    assert(heic.hasPhotoPreviewAttr, 'HEIC preview keeps [data-testid=photo-preview]');
+    assertEq(heic.imgs, 0, 'HEIC preview: no <img> element at all (no broken image)');
+    assertEq(heic.blockImgs, 0, 'HEIC composer photo block: no <img> at all');
+    assertEq(heic.brokenImgs, 0, 'HEIC preview: no broken image');
+    assert(!heic.hidden, 'HEIC preview card is visible');
+    assert(/HEIC photo/.test(heic.innerText), `HEIC preview title: ${heic.innerText}`);
+    assert(/Will be converted to JPEG when saved/.test(heic.innerText), `HEIC preview subtext: ${heic.innerText}`);
+    assert(!/Preview of the photo to add/i.test(heic.blockText), 'HEIC preview: no alt text displayed');
+    assert(!/Preview of the photo to add/i.test(heic.previewText), 'HEIC preview: no alt text in the card');
+    assert(/^Original HEIC photo · .+ · converted to JPEG when saved$/.test(heic.meta), `unexpected HEIC meta: ${heic.meta}`);
+    assert(/gradient/.test(heic.bg), `HEIC preview card must be styled: ${heic.bg}`);
+    await shot(pageA, '07d-composer-heic');
+
+    // 3) Submission: the original HEIC bytes leave as image/heic in the multipart part.
+    // (The mock only accepts image/heic for a photo part and stores the received MIME.)
+    const postPromise = pageA.waitForResponse(
+      (r) => r.request().method() === 'POST' && /\/api\/capsule\/[^/]+\/entries$/.test(new URL(r.url()).pathname),
+    );
+    await submitComposer(pageA);
+    const postResp = await postPromise;
+    assertEq(postResp.status(), 201, 'POST HEIC photo -> 201');
+    const created = await postResp.json();
+    assertEq(created.kind, 'photo', 'created HEIC entry kind photo');
+    assertEq(created.mediaMime, 'image/heic', 'HEIC photo sent and stored as image/heic');
+    assert(created.id, 'created HEIC entry id');
+    heicTempMediaUrl = created.mediaUrl || '';
+    const fixtureBytes = readFileSync(heicPath);
+    const sentMedia = await ctxA.request.get(`${BASE}${created.mediaUrl}`);
+    assertEq(sentMedia.status(), 200, 'stored HEIC media readable by its owner');
+    assertEq(sentMedia.headers()['content-type'], 'image/heic', 'stored HEIC media Content-Type');
+    const sentBytes = await sentMedia.body();
+    assertEq(sentBytes.length, fixtureBytes.length, 'POST sent the original HEIC bytes (same length as the fixture)');
+    assert(sentBytes.equals(fixtureBytes), 'POST sent the original HEIC bytes unchanged');
+
+    // 4) Timeline (mock keeps the raw HEIC bytes, which Edge cannot decode): the card must show the
+    // clean parchment placeholder, never the alt text nor a broken image icon.
+    const heicCardSel = `[data-testid=entry-card][data-entry-id="${created.id}"]`;
+    await pageA.waitForSelector(`${heicCardSel} [data-testid=photo-unavailable]`, { timeout: 20000 });
+    const fallback = await pageA.evaluate((sel) => {
+      const card = document.querySelector(sel);
+      const placeholder = card ? card.querySelector('[data-testid=photo-unavailable]') : null;
+      return {
+        text: card?.innerText || '',
+        placeholder: placeholder?.innerText || '',
+        placeholderImgs: placeholder ? placeholder.querySelectorAll('img').length : -1,
+        brokenImgs: card ? [...card.querySelectorAll('img')].filter((i) => !i.complete || i.naturalWidth === 0).length : -1,
+        imgs: card ? card.querySelectorAll('img').length : -1,
+        html: card?.innerHTML || '',
+        hasEntryPhoto: !!card && !!card.querySelector('[data-testid=entry-photo]'),
+      };
+    }, heicCardSel);
+    assert(/Photo unavailable/.test(fallback.placeholder), `unexpected timeline placeholder: ${fallback.placeholder}`);
+    assertEq(fallback.placeholderImgs, 0, 'timeline placeholder contains no <img>');
+    assert(!fallback.hasEntryPhoto, 'broken entry-photo img removed from the timeline card');
+    assertEq(fallback.imgs, 0, 'timeline card: no leftover img');
+    assertEq(fallback.brokenImgs, 0, 'timeline card: no broken img');
+    assert(!/Photo deposited in the capsule/.test(fallback.text), 'timeline: alt text must not be displayed');
+    assert(!/Photo deposited in the capsule/.test(fallback.html), 'timeline: broken img (and its alt) removed');
+    assert(/Photo unavailable/.test((await pageA.textContent('[data-testid=timeline]')) || ''), 'placeholder visible in the timeline');
+    await pageA.locator(heicCardSel).scrollIntoViewIfNeeded();
+    await shot(pageA, '07e-heic-timeline-fallback');
+
+    // 5) Delete the HEIC entry through the UI: downstream counts stay unchanged.
+    await pageA.locator(`${heicCardSel} [data-testid=entry-delete]`).click();
+    await pageA.waitForSelector('[data-testid=confirm-dialog]');
+    await pageA.click('[data-testid=confirm-dialog] [data-action=confirm]');
+    await pageA.waitForSelector('[data-testid=confirm-dialog]', { state: 'detached' });
+    await pageA.locator(heicCardSel).waitFor({ state: 'detached', timeout: 10000 });
+    const after = await timelineJson(ctxA);
+    assertEq(after.entries.length, beforeCount, 'HEIC entry removed: entry count unchanged');
+    assert(!after.entries.some((e) => e.id === created.id), 'HEIC entry removed from the API timeline');
+    return 'HEIF + HEIC dedicated preview cards (no img, no alt), POST image/heic, timeline fallback "Photo unavailable", entry deleted';
+  });
+
   let photoNoCaptionId = '';
 
   await step('Photo without caption (profile 1): optional caption, offline draft synced (201, text=""), displayed, editable', async () => {
@@ -738,7 +874,11 @@ async function main() {
 
     // Media are reloaded when updatedAt changes (editing the photo without caption):
     // we therefore check the set of DISTINCT media requested, never Mateo's.
-    const mediaReqs = reqA.filter((u) => u.includes('/api/') && u.includes('/media/'));
+    // The temporary HEIC entry (deleted earlier, raw image/heic in the mock) was
+    // requested once while its card was displayed: exclude its now-deleted media URL.
+    const mediaReqs = reqA.filter(
+      (u) => u.includes('/api/') && u.includes('/media/') && !(heicTempMediaUrl && u.includes(heicTempMediaUrl)),
+    );
     const mediaIds = [...new Set(mediaReqs.map((u) => u.split('/media/')[1]))].sort();
     const tl = await pageA.evaluate(async () => (await fetch('/api/capsule/demo-capsule/timeline')).json());
     assertEq(tl.entries.length, 5, 'five entries in total (3 Camille + 2 Mateo) after removing the temporary photo');

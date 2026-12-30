@@ -112,16 +112,18 @@ export function buildEntryCard(entry: TimelineEntry, deps: EntryCardDeps): HTMLE
     if (!entry.mediaUrl) {
       figure.appendChild(mediaMissing('photo', 'The photo is not available.'));
     } else if (media?.url) {
-      figure.appendChild(
-        el('img', {
-          class: 'entry__img',
-          src: media.url,
-          alt: caption ? `Photo: ${caption}` : 'Photo deposited in the capsule',
-          loading: 'lazy',
-          decoding: 'async',
-          'data-testid': 'entry-photo',
-        }),
-      );
+      // A photo the browser cannot decode (legacy HEIC, corrupted media...) is
+      // replaced by a clean parchment placeholder instead of showing the alt text.
+      const img = el('img', {
+        class: 'entry__img',
+        alt: caption ? `Photo: ${caption}` : 'Photo deposited in the capsule',
+        loading: 'lazy',
+        decoding: 'async',
+        'data-testid': 'entry-photo',
+      });
+      img.addEventListener('error', () => img.replaceWith(photoUnavailable()), { once: true });
+      img.src = media.url;
+      figure.appendChild(img);
     } else if (media?.error) {
       figure.appendChild(mediaMissing('photo', 'The photo could not be loaded.'));
     } else {
@@ -197,6 +199,16 @@ function mediaMissing(iconName: string, text: string): HTMLElement {
     { class: 'media-missing media-missing--error' },
     iconSpan(iconName),
     el('span', null, text),
+  );
+}
+
+/** Parchment placeholder replacing a photo <img> that failed to decode. */
+function photoUnavailable(): HTMLElement {
+  return el(
+    'div',
+    { class: 'media-missing media-missing--photo', 'data-testid': 'photo-unavailable' },
+    iconSpan('photo'),
+    el('span', null, 'Photo unavailable'),
   );
 }
 
@@ -285,15 +297,15 @@ export function buildDraftCard(draft: Draft, deps: DraftCardDeps): HTMLElement {
   } else if (kind === 'photo') {
     const figure = el('figure', { class: 'entry__figure' });
     if (deps.mediaUrl) {
-      figure.appendChild(
-        el('img', {
-          class: 'entry__img',
-          src: deps.mediaUrl,
-          alt: caption ? `Photo waiting to be sent: ${caption}` : 'Photo waiting to be sent',
-          decoding: 'async',
-          'data-testid': 'draft-photo',
-        }),
-      );
+      const img = el('img', {
+        class: 'entry__img',
+        alt: caption ? `Photo waiting to be sent: ${caption}` : 'Photo waiting to be sent',
+        decoding: 'async',
+        'data-testid': 'draft-photo',
+      });
+      img.addEventListener('error', () => img.replaceWith(photoUnavailable()), { once: true });
+      img.src = deps.mediaUrl;
+      figure.appendChild(img);
     }
     if (caption) figure.appendChild(el('figcaption', { class: 'entry__caption' }, caption));
     body.appendChild(figure);

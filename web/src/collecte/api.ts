@@ -53,6 +53,7 @@ const CODE_MESSAGES: Record<string, string> = {
   invalid_media: 'The media file is empty.',
   invalid_media_type: 'This file format is not accepted.',
   invalid_media_content: 'The media content does not match its type.',
+  photo_conversion_failed: 'This HEIC/HEIF photo could not be converted to JPEG.',
   invalid_entry: 'This memory could not be saved: it exceeds the allowed limits.',
   validation_failed: 'This memory could not be saved: it exceeds the allowed limits.',
   caption_too_long: 'The caption exceeds 1000 characters.',

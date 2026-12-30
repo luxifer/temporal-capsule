@@ -441,6 +441,25 @@
   height: 0.95rem;
 }
 
+/* Clean parchment placeholder replacing a photo that the browser cannot decode. */
+.media-missing--photo {
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 7.25rem;
+  padding: 1rem 0.9rem;
+  text-align: center;
+  background:
+    var(--grain-light),
+    linear-gradient(180deg, rgba(255, 250, 236, 0.5), rgba(236, 216, 174, 0.42));
+  border-color: rgba(74, 47, 26, 0.5);
+}
+
+.media-missing--photo .icon-wrap {
+  font-size: 1.55rem;
+  opacity: 0.8;
+}
+
 /* Redacted entry (the other person / archive before opening) */
 .entry__redacted {
   display: flex;
